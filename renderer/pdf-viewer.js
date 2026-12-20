@@ -82,8 +82,8 @@ export class PdfViewer {
       preview.className = 'pdf-hl-preview';
       const col = HIGHLIGHT_COLORS[this.highlightColor] || HIGHLIGHT_COLORS.yellow;
       if (this.highlightTool === 'box') {
-        preview.style.background = col.boxFill;
-        preview.style.border = `3px solid ${col.border}`;
+        preview.style.background = 'transparent';
+        preview.style.border = `3.5px solid ${col.border}`;
         preview.style.borderRadius = '6px';
       } else {
         preview.style.background = col.fill;
@@ -340,7 +340,7 @@ export class PdfViewer {
         const el = document.createElement('div');
         el.className = isBox ? 'pdf-hl-rect pdf-hl-box' : 'pdf-hl-rect';
         if (isBox) {
-          el.style.background = col.boxFill;
+          el.style.background = 'transparent';
           el.style.borderColor = col.border;
         } else {
           el.style.background = col.fill;

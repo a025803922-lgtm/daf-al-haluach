@@ -659,8 +659,9 @@ body.theme-light .viewer-view {
 }
 
 .pdf-hl-box {
+  background: transparent;
   border-style: solid;
-  border-width: 3px;
+  border-width: 3.5px;
   border-radius: 6px;
   box-sizing: border-box;
 }
