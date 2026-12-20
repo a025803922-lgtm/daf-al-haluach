@@ -1,4 +1,4 @@
-import { PdfViewer } from './pdf-viewer.js';
+import { PdfViewer, HIGHLIGHT_COLORS } from './pdf-viewer.js';
 
 const api = window.classroomAPI;
 const t = (key) => window.dafT(getLang(), key);
@@ -27,6 +27,8 @@ const els = {
   pdfHlSep: document.getElementById('pdf-hl-sep'),
   pdfHlControls: document.getElementById('pdf-hl-controls'),
   btnHighlight: document.getElementById('btn-highlight'),
+  btnBoxHighlight: document.getElementById('btn-box-highlight'),
+  hlColorGrid: document.getElementById('hl-color-grid'),
   pageIndicator: document.getElementById('page-indicator'),
   zoomIndicator: document.getElementById('zoom-indicator'),
   fsRestoreTab: document.getElementById('fs-restore-tab'),
@@ -259,7 +261,7 @@ function switchMode(newMode) {
   els.pdfPageControls.classList.toggle('hidden', newMode !== 'pdf');
   els.pdfHlSep?.classList.toggle('hidden', newMode !== 'pdf');
   els.pdfHlControls?.classList.toggle('hidden', newMode !== 'pdf');
-  els.cursor.classList.toggle('highlight-active', newMode === 'pdf' && pdfViewer.highlightMode);
+  syncHighlightUI();
 
   if (newMode === 'explorer') {
     setPureFullscreen(false);
@@ -745,7 +747,8 @@ function openQuickMenu() {
         { label: `＋ ${t('newTab')}`, action: () => switchMode('explorer') },
         ...(openTabs.length > 1 ? [{ label: `⇄ ${t('nextTab')}`, action: () => cycleNextTab() }] : []),
         ...(mode === 'pdf' ? [
-          { label: `🖍 ${pdfViewer.highlightMode ? t('highlightOn') : t('highlightOff')}`, action: () => toggleHighlightMode() },
+          { label: `🖍 ${pdfViewer.highlightTool === 'text' ? t('highlightOn') : t('highlightOff')}`, action: () => toggleHighlightTool('text') },
+          { label: `▭ ${pdfViewer.highlightTool === 'box' ? t('boxOn') : t('boxOff')}`, action: () => toggleHighlightTool('box') },
           { label: `↶ ${t('undoHighlight')}`, action: () => handleAction('undo-highlight') },
           { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
         ] : []),
@@ -763,6 +766,26 @@ function openQuickMenu() {
       item.action();
     });
     els.quickMenuGrid.appendChild(b);
+  }
+  const oldColorRow = document.querySelector('.qm-color-row');
+  if (oldColorRow) oldColorRow.remove();
+  if (mode === 'pdf') {
+    const colorRow = document.createElement('div');
+    colorRow.className = 'qm-color-row';
+    for (const [key, col] of Object.entries(HIGHLIGHT_COLORS)) {
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = `hl-swatch${pdfViewer.highlightColor === key ? ' active' : ''}`;
+      sw.style.background = col.swatch;
+      sw.dataset.hlColor = key;
+      sw.addEventListener('click', () => {
+        setHighlightColor(key);
+        closeQuickMenu();
+      });
+      colorRow.appendChild(sw);
+    }
+    const closeBtn = document.getElementById('quick-menu-close');
+    closeBtn.parentNode.insertBefore(colorRow, closeBtn);
   }
   els.quickMenuOverlay.classList.remove('hidden');
 }
@@ -786,16 +809,35 @@ function toggleTileSize() {
 }
 
 function syncHighlightUI() {
-  const on = Boolean(pdfViewer.highlightMode);
-  els.btnHighlight?.classList.toggle('active', on);
-  els.cursor.classList.toggle('highlight-active', mode === 'pdf' && on);
+  const tool = pdfViewer.highlightTool;
+  const colKey = pdfViewer.highlightColor || 'yellow';
+  const col = HIGHLIGHT_COLORS[colKey] || HIGHLIGHT_COLORS.yellow;
+  document.documentElement.style.setProperty('--hl-cursor-color', col.cursor);
+  document.documentElement.style.setProperty('--hl-active-bg', col.swatch);
+  document.documentElement.style.setProperty('--hl-active-border', col.fill);
+  document.documentElement.style.setProperty('--hl-active-text', col.text);
+
+  els.btnHighlight?.classList.toggle('active', tool === 'text');
+  els.btnBoxHighlight?.classList.toggle('active', tool === 'box');
+  els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
+    sw.classList.toggle('active', sw.dataset.hlColor === colKey);
+  });
+  els.cursor.classList.toggle('highlight-active', mode === 'pdf' && Boolean(tool));
 }
 
-function toggleHighlightMode(forceVal) {
-  const next = typeof forceVal === 'boolean' ? forceVal : !pdfViewer.highlightMode;
-  pdfViewer.setHighlightMode(next);
+function toggleHighlightTool(tool) {
+  const next = pdfViewer.highlightTool === tool ? null : tool;
+  pdfViewer.setHighlightTool(next);
   syncHighlightUI();
-  showToast(next ? t('highlightOnToast') : t('highlightOffToast'), 1800);
+  if (next === 'text') showToast(t('highlightOnToast'), 1800);
+  else if (next === 'box') showToast(t('boxOnToast'), 1800);
+  else showToast(t('highlightOffToast'), 1500);
+}
+
+function setHighlightColor(colorKey) {
+  if (!HIGHLIGHT_COLORS[colorKey]) return;
+  pdfViewer.setHighlightColor(colorKey);
+  syncHighlightUI();
 }
 
 function refreshCurrent() {
@@ -875,7 +917,13 @@ async function handleAction(type, payload = {}) {
       setPureFullscreen(!pureFullscreen);
       break;
     case 'toggle-highlight':
-      if (mode === 'pdf') toggleHighlightMode();
+      if (mode === 'pdf') toggleHighlightTool('text');
+      break;
+    case 'toggle-box-highlight':
+      if (mode === 'pdf') toggleHighlightTool('box');
+      break;
+    case 'set-highlight-color':
+      if (payload.color) setHighlightColor(payload.color);
       break;
     case 'undo-highlight':
       if (mode === 'pdf') {
@@ -940,7 +988,11 @@ document.getElementById('btn-fit-width').addEventListener('click', () => mode ==
 document.getElementById('btn-fit-page').addEventListener('click', () => mode === 'pdf' ? pdfViewer.fitPage() : fitImagePage());
 document.getElementById('btn-rotate').addEventListener('click', () => handleAction('rotate'));
 document.getElementById('btn-pure-fs').addEventListener('click', () => setPureFullscreen(true));
-els.btnHighlight?.addEventListener('click', () => toggleHighlightMode());
+els.btnHighlight?.addEventListener('click', () => toggleHighlightTool('text'));
+els.btnBoxHighlight?.addEventListener('click', () => toggleHighlightTool('box'));
+els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
+  sw.addEventListener('click', () => setHighlightColor(sw.dataset.hlColor));
+});
 document.getElementById('btn-hl-undo')?.addEventListener('click', () => handleAction('undo-highlight'));
 document.getElementById('btn-hl-clear')?.addEventListener('click', () => handleAction('clear-highlights'));
 document.getElementById('btn-exp-scroll-up').addEventListener('click', () => handleAction('scroll-up'));

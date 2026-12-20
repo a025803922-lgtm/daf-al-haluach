@@ -2,6 +2,15 @@ import * as pdfjsLib from 'app://local/vendor/pdfjs/legacy/build/pdf.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'app://local/vendor/pdfjs/legacy/build/pdf.worker.mjs';
 
+export const HIGHLIGHT_COLORS = {
+  yellow: { swatch: '#facc15', fill: '#fff176', boxFill: 'rgba(255, 241, 118, 0.28)', border: '#ca8a04', cursor: '#fde047', text: '#0f172a' },
+  green:  { swatch: '#22c55e', fill: '#86efac', boxFill: 'rgba(134, 239, 172, 0.28)', border: '#16a34a', cursor: '#4ade80', text: '#0f172a' },
+  blue:   { swatch: '#3b82f6', fill: '#93c5fd', boxFill: 'rgba(147, 197, 253, 0.28)', border: '#2563eb', cursor: '#60a5fa', text: '#ffffff' },
+  pink:   { swatch: '#f43f5e', fill: '#fda4af', boxFill: 'rgba(253, 164, 175, 0.28)', border: '#e11d48', cursor: '#fb7185', text: '#ffffff' },
+  orange: { swatch: '#f97316', fill: '#fdba74', boxFill: 'rgba(253, 186, 116, 0.28)', border: '#ea580c', cursor: '#fb923c', text: '#0f172a' },
+  purple: { swatch: '#a855f7', fill: '#d8b4fe', boxFill: 'rgba(216, 180, 254, 0.28)', border: '#9333ea', cursor: '#c084fc', text: '#ffffff' },
+};
+
 export class PdfViewer {
   constructor(scrollEl, pagesEl, callbacks = {}) {
     this.scrollEl = scrollEl;
@@ -20,6 +29,8 @@ export class PdfViewer {
     this.rendered = new Set();
     this.filePath = null;
     this.highlightMode = false;
+    this.highlightTool = null; // null | 'text' | 'box'
+    this.highlightColor = 'yellow';
     this.highlights = [];
     this.nextHighlightId = 1;
     this.pageViewports = new Map();
@@ -69,6 +80,17 @@ export class PdfViewer {
 
       const preview = document.createElement('div');
       preview.className = 'pdf-hl-preview';
+      const col = HIGHLIGHT_COLORS[this.highlightColor] || HIGHLIGHT_COLORS.yellow;
+      if (this.highlightTool === 'box') {
+        preview.style.background = col.boxFill;
+        preview.style.border = `3px solid ${col.border}`;
+        preview.style.borderRadius = '6px';
+      } else {
+        preview.style.background = col.fill;
+        preview.style.opacity = '0.5';
+        preview.style.border = `2px dashed ${col.border}`;
+        preview.style.borderRadius = '3px';
+      }
       preview.style.left = `${startX}px`;
       preview.style.top = `${startY}px`;
       preview.style.width = '0px';
@@ -175,82 +197,103 @@ export class PdfViewer {
       this.pageViewports.set(pageNum, vp);
     }
 
-    const boxes = await this._getPageTextBoxes(pageNum);
-    let matched = [];
-    const candidates = [];
-    for (const b of boxes) {
-      const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
-      const bl = Math.min(vr[0], vr[2]);
-      const br = Math.max(vr[0], vr[2]);
-      const bt = Math.min(vr[1], vr[3]);
-      const bb = Math.max(vr[1], vr[3]);
-      if (br > vx1 && bl < vx2 && bb > vy1 && bt < vy2) {
-        const l = Math.max(bl, vx1);
-        const r = Math.min(br, vx2);
-        if (r - l >= 4) {
-          const overlapY = Math.min(bb, vy2) - Math.max(bt, vy1);
-          const minReqY = Math.min(bb - bt, vy2 - vy1) * 0.35;
-          const entry = { l, t: bt, r, b: bb, overlapY };
-          candidates.push(entry);
-          if (overlapY >= minReqY) {
-            matched.push(entry);
-          }
-        }
-      }
-    }
-    if (matched.length === 0 && candidates.length > 0) {
-      let bestOverlap = 0;
-      for (const c of candidates) {
-        if (c.overlapY > bestOverlap) bestOverlap = c.overlapY;
-      }
-      if (bestOverlap > 0) {
-        const bestItem = candidates.find((c) => c.overlapY === bestOverlap);
-        const bestMidY = (bestItem.t + bestItem.b) / 2;
-        const bestH = bestItem.b - bestItem.t;
-        matched = candidates.filter(
-          (c) => c.overlapY >= bestOverlap * 0.75 && Math.abs((c.t + c.b) / 2 - bestMidY) < bestH * 0.6
-        );
-      }
-    }
+    const kind = this.highlightTool === 'box' ? 'box' : 'text';
+    const color = HIGHLIGHT_COLORS[this.highlightColor] ? this.highlightColor : 'yellow';
 
     let finalViewRects = [];
-    if (matched.length > 0) {
-      matched.sort((a, b) => {
-        const midA = (a.t + a.b) / 2;
-        const midB = (b.t + b.b) / 2;
-        const minH = Math.min(a.b - a.t, b.b - b.t);
-        return Math.abs(midA - midB) < minH * 0.55 ? a.l - b.l : a.t - b.t;
-      });
-      for (const rect of matched) {
-        const prev = finalViewRects[finalViewRects.length - 1];
-        if (prev) {
-          const prevH = prev.b - prev.t;
-          const rectH = rect.b - rect.t;
-          const minH = Math.min(prevH, rectH);
-          const overlapY = Math.min(prev.b, rect.b) - Math.max(prev.t, rect.t);
-          const gapTol = Math.max(12, minH * 1.15);
-          if (overlapY >= minH * 0.45 && rect.l <= prev.r + gapTol) {
-            prev.l = Math.min(prev.l, rect.l);
-            prev.r = Math.max(prev.r, rect.r);
-            // Do not let small superscripts/footnotes stretch the line box vertically
-            if (rectH >= prevH * 0.65) {
-              prev.t = Math.min(prev.t, rect.t);
-              prev.b = Math.max(prev.b, rect.b);
-            }
-            continue;
-          }
-        }
-        finalViewRects.push({ l: rect.l, t: rect.t, r: rect.r, b: rect.b });
-      }
-    } else {
+    if (kind === 'box') {
+      let l = vx1;
+      let r = vx2;
       let t = vy1;
       let b = vy2;
-      if (b - t < 18) {
-        const mid = (t + b) / 2;
-        t = Math.max(0, mid - 9);
-        b = Math.min(vp.height, mid + 9);
+      if (r - l < 14) {
+        const midX = (l + r) / 2;
+        l = Math.max(0, midX - 7);
+        r = Math.min(vp.width, midX + 7);
       }
-      finalViewRects = [{ l: vx1, t, r: vx2, b }];
+      if (b - t < 14) {
+        const midY = (t + b) / 2;
+        t = Math.max(0, midY - 7);
+        b = Math.min(vp.height, midY + 7);
+      }
+      finalViewRects = [{ l, t, r, b }];
+    } else {
+      const boxes = await this._getPageTextBoxes(pageNum);
+      let matched = [];
+      const candidates = [];
+      for (const b of boxes) {
+        const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
+        const bl = Math.min(vr[0], vr[2]);
+        const br = Math.max(vr[0], vr[2]);
+        const bt = Math.min(vr[1], vr[3]);
+        const bb = Math.max(vr[1], vr[3]);
+        if (br > vx1 && bl < vx2 && bb > vy1 && bt < vy2) {
+          const l = Math.max(bl, vx1);
+          const r = Math.min(br, vx2);
+          if (r - l >= 4) {
+            const overlapY = Math.min(bb, vy2) - Math.max(bt, vy1);
+            const minReqY = Math.min(bb - bt, vy2 - vy1) * 0.35;
+            const entry = { l, t: bt, r, b: bb, overlapY };
+            candidates.push(entry);
+            if (overlapY >= minReqY) {
+              matched.push(entry);
+            }
+          }
+        }
+      }
+      if (matched.length === 0 && candidates.length > 0) {
+        let bestOverlap = 0;
+        for (const c of candidates) {
+          if (c.overlapY > bestOverlap) bestOverlap = c.overlapY;
+        }
+        if (bestOverlap > 0) {
+          const bestItem = candidates.find((c) => c.overlapY === bestOverlap);
+          const bestMidY = (bestItem.t + bestItem.b) / 2;
+          const bestH = bestItem.b - bestItem.t;
+          matched = candidates.filter(
+            (c) => c.overlapY >= bestOverlap * 0.75 && Math.abs((c.t + c.b) / 2 - bestMidY) < bestH * 0.6
+          );
+        }
+      }
+
+      if (matched.length > 0) {
+        matched.sort((a, b) => {
+          const midA = (a.t + a.b) / 2;
+          const midB = (b.t + b.b) / 2;
+          const minH = Math.min(a.b - a.t, b.b - b.t);
+          return Math.abs(midA - midB) < minH * 0.55 ? a.l - b.l : a.t - b.t;
+        });
+        for (const rect of matched) {
+          const prev = finalViewRects[finalViewRects.length - 1];
+          if (prev) {
+            const prevH = prev.b - prev.t;
+            const rectH = rect.b - rect.t;
+            const minH = Math.min(prevH, rectH);
+            const overlapY = Math.min(prev.b, rect.b) - Math.max(prev.t, rect.t);
+            const gapTol = Math.max(12, minH * 1.15);
+            if (overlapY >= minH * 0.45 && rect.l <= prev.r + gapTol) {
+              prev.l = Math.min(prev.l, rect.l);
+              prev.r = Math.max(prev.r, rect.r);
+              // Do not let small superscripts/footnotes stretch the line box vertically
+              if (rectH >= prevH * 0.65) {
+                prev.t = Math.min(prev.t, rect.t);
+                prev.b = Math.max(prev.b, rect.b);
+              }
+              continue;
+            }
+          }
+          finalViewRects.push({ l: rect.l, t: rect.t, r: rect.r, b: rect.b });
+        }
+      } else {
+        let t = vy1;
+        let b = vy2;
+        if (b - t < 18) {
+          const mid = (t + b) / 2;
+          t = Math.max(0, mid - 9);
+          b = Math.min(vp.height, mid + 9);
+        }
+        finalViewRects = [{ l: vx1, t, r: vx2, b }];
+      }
     }
 
     const pdfRects = finalViewRects.map((vr) => {
@@ -264,7 +307,7 @@ export class PdfViewer {
       ];
     });
 
-    this.highlights.push({ id: this.nextHighlightId++, page: pageNum, rects: pdfRects });
+    this.highlights.push({ id: this.nextHighlightId++, page: pageNum, kind, color, rects: pdfRects });
     this._renderPageHighlights(pageNum);
     this.onChange(this.getState());
   }
@@ -286,6 +329,8 @@ export class PdfViewer {
 
     for (const h of this.highlights) {
       if (h.page !== pageNum) continue;
+      const col = HIGHLIGHT_COLORS[h.color] || HIGHLIGHT_COLORS.yellow;
+      const isBox = h.kind === 'box';
       for (const r of h.rects) {
         const vr = vp.convertToViewportRectangle(r);
         const l = Math.min(vr[0], vr[2]);
@@ -293,7 +338,13 @@ export class PdfViewer {
         const w = Math.max(4, Math.abs(vr[2] - vr[0]));
         const hh = Math.max(6, Math.abs(vr[3] - vr[1]));
         const el = document.createElement('div');
-        el.className = 'pdf-hl-rect';
+        el.className = isBox ? 'pdf-hl-rect pdf-hl-box' : 'pdf-hl-rect';
+        if (isBox) {
+          el.style.background = col.boxFill;
+          el.style.borderColor = col.border;
+        } else {
+          el.style.background = col.fill;
+        }
         el.style.left = `${l}px`;
         el.style.top = `${t}px`;
         el.style.width = `${w}px`;
@@ -303,9 +354,20 @@ export class PdfViewer {
     }
   }
 
-  setHighlightMode(enabled) {
-    this.highlightMode = Boolean(enabled);
+  setHighlightTool(tool) {
+    this.highlightTool = tool === 'text' || tool === 'box' ? tool : null;
+    this.highlightMode = Boolean(this.highlightTool);
     this.scrollEl.classList.toggle('highlight-mode', this.highlightMode);
+    this.onChange(this.getState());
+  }
+
+  setHighlightMode(enabled) {
+    this.setHighlightTool(enabled ? (this.highlightTool || 'text') : null);
+  }
+
+  setHighlightColor(colorKey) {
+    if (!HIGHLIGHT_COLORS[colorKey]) return;
+    this.highlightColor = colorKey;
     this.onChange(this.getState());
   }
 
@@ -378,6 +440,8 @@ export class PdfViewer {
       renderedPages: this.rendered.size,
       nonWhitePixels,
       highlightMode: this.highlightMode,
+      highlightTool: this.highlightTool,
+      highlightColor: this.highlightColor,
       highlightCount: this.highlights.length,
     };
   }
@@ -392,6 +456,8 @@ export class PdfViewer {
       highlights: this.highlights.map((h) => ({
         id: h.id,
         page: h.page,
+        kind: h.kind || 'text',
+        color: h.color || 'yellow',
         rects: h.rects.map((r) => [...r]),
       })),
     };
@@ -405,6 +471,8 @@ export class PdfViewer {
       this.highlights = savedState.highlights.map((h) => ({
         id: h.id,
         page: h.page,
+        kind: h.kind || 'text',
+        color: h.color || 'yellow',
         rects: h.rects.map((r) => [...r]),
       }));
       this.nextHighlightId = this.highlights.reduce((m, h) => Math.max(m, (h.id || 0) + 1), 1);

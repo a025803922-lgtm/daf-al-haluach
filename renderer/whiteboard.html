@@ -113,9 +113,22 @@
     <div class="sb-sep" id="pdf-hl-sep"></div>
 
     <div class="sb-group" id="pdf-hl-controls">
-      <button id="btn-highlight" class="wb-btn wb-btn-hl" title="Yellow Highlighter">
-        <span class="btn-icon">🖍</span><span class="btn-label" data-i18n="highlight">Highlight</span>
-      </button>
+      <div class="sb-pair">
+        <button id="btn-highlight" class="wb-btn wb-btn-half wb-btn-hl" title="Text Highlighter">
+          <span class="btn-icon">🖍</span><span class="btn-label-sm" data-i18n="hlText">Text</span>
+        </button>
+        <button id="btn-box-highlight" class="wb-btn wb-btn-half wb-btn-hl" title="Box Highlight">
+          <span class="btn-icon">▭</span><span class="btn-label-sm" data-i18n="hlBox">Box</span>
+        </button>
+      </div>
+      <div class="hl-color-grid" id="hl-color-grid">
+        <button type="button" class="hl-swatch active" data-hl-color="yellow" style="background:#facc15" title="Yellow"></button>
+        <button type="button" class="hl-swatch" data-hl-color="green" style="background:#22c55e" title="Green"></button>
+        <button type="button" class="hl-swatch" data-hl-color="blue" style="background:#3b82f6" title="Blue"></button>
+        <button type="button" class="hl-swatch" data-hl-color="pink" style="background:#f43f5e" title="Red / Pink"></button>
+        <button type="button" class="hl-swatch" data-hl-color="orange" style="background:#f97316" title="Orange"></button>
+        <button type="button" class="hl-swatch" data-hl-color="purple" style="background:#a855f7" title="Purple"></button>
+      </div>
       <div class="sb-pair">
         <button id="btn-hl-undo" class="wb-btn wb-btn-half" title="Undo Highlight"><span class="btn-icon">↶</span></button>
         <button id="btn-hl-clear" class="wb-btn wb-btn-half" title="Clear Highlights"><span class="btn-icon">✕</span></button>

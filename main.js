@@ -1272,6 +1272,52 @@ async function runSmokeTest() {
       throw new Error('Yellow Highlighter smoke test failed: ' + JSON.stringify(hlAfter));
     }
 
+    // Box/Square Highlight + Color Picker smoke test (blue box across multiple lines)
+    const boxRects = await whiteboardWin.webContents.executeJavaScript(`
+      (async () => {
+        await window.__wbTest.setZoom(1.0);
+        const scroll = document.getElementById('pdf-scroll');
+        if (scroll) { scroll.scrollTop = 0; scroll.scrollLeft = 0; }
+        await new Promise(r => setTimeout(r, 200));
+        window.__wbTest.action('set-highlight-color', { color: 'blue' });
+        window.__wbTest.action('toggle-box-highlight');
+        await new Promise(r => setTimeout(r, 100));
+        const slot = document.querySelector('.pdf-page-slot');
+        if (!slot) return null;
+        const r = slot.getBoundingClientRect();
+        const x1 = Math.round(Math.max(r.left + 20, r.left + r.width * 0.2));
+        const x2 = Math.round(Math.min(r.right - 20, r.left + r.width * 0.8));
+        const y1 = Math.round(Math.max(r.top + 20, r.top + r.height * 0.18));
+        const y2 = Math.round(Math.min(r.bottom - 20, r.top + r.height * 0.38));
+        const st = window.__wbTest.getState();
+        return { tool: st.highlightTool, color: st.highlightColor, x1, y1, x2, y2 };
+      })();
+    `);
+    if (!boxRects || boxRects.tool !== 'box' || boxRects.color !== 'blue') {
+      throw new Error('Box highlight tool/color failed to activate: ' + JSON.stringify(boxRects));
+    }
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: boxRects.x1, y: boxRects.y1 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: boxRects.x1, y: boxRects.y1, button: 'left', clickCount: 1 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: boxRects.x2, y: boxRects.y2 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: boxRects.x2, y: boxRects.y2, button: 'left', clickCount: 1 });
+    await new Promise((r) => setTimeout(r, 300));
+    const boxAfter = await whiteboardWin.webContents.executeJavaScript(`
+      (async () => {
+        const countAfterBox = window.__wbTest.getState().highlightCount;
+        const boxEls = document.querySelectorAll('.pdf-hl-box').length;
+        window.__wbTest.action('undo-highlight');
+        await new Promise(r => setTimeout(r, 150));
+        const countAfterUndo = window.__wbTest.getState().highlightCount;
+        window.__wbTest.action('toggle-box-highlight');
+        const toolAfterOff = window.__wbTest.getState().highlightTool;
+        return { countAfterBox, boxEls, countAfterUndo, toolAfterOff };
+      })();
+    `);
+    console.log('Box Highlighter Test:', JSON.stringify(boxAfter));
+    if (boxAfter.countAfterBox !== 1 || boxAfter.boxEls !== 1 || boxAfter.countAfterUndo !== 0 || boxAfter.toolAfterOff !== null) {
+      throw new Error('Box Highlighter smoke test failed: ' + JSON.stringify(boxAfter));
+    }
+
     if (!NO_PROJECTOR) {
       console.log('Running 10-second live stability test against projector...');
       let connectedOnce = false;
