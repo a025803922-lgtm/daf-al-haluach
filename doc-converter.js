@@ -62,18 +62,39 @@ function convertWithWordCom(srcPath, dstPath) {
   return new Promise((resolve, reject) => {
     const psScript = `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $word = $null
 $doc = $null
 $ok = $false
 try {
   $src = [string]$env:CP_SRC
   $dst = [string]$env:CP_DST
+  Unblock-File -LiteralPath $src -ErrorAction SilentlyContinue
   $word = New-Object -ComObject Word.Application
   $word.Visible = $false
   $word.DisplayAlerts = 0
-  $doc = $word.Documents.Open($src, $false, $true, $false)
-  $doc.ExportAsFixedFormat($dst, 17)
-  if ((Test-Path $dst) -and (Get-Item $dst).Length -gt 0) { $ok = $true }
+  try { $word.AutomationSecurity = 3 } catch {}
+  $missing = [Type]::Missing
+  try {
+    $doc = $word.Documents.Open($src, $false, $true, $false)
+  } catch {
+    # Retry with OpenAndRepair for legacy or slightly damaged .doc/.docx files
+    $doc = $word.Documents.OpenNoRepairDialog($src, $false, $true, $false)
+  }
+  if (-not $doc -and $word.ProtectedViewWindows.Count -gt 0) {
+    $doc = $word.ProtectedViewWindows.Item(1).Edit()
+  }
+  if (-not $doc) { throw 'Word returned null document' }
+  try {
+    $doc.ExportAsFixedFormat($dst, 17)
+  } catch {
+    try {
+      $doc.SaveAs2($dst, 17)
+    } catch {
+      $doc.SaveAs([ref]$dst, [ref]17)
+    }
+  }
+  if ((Test-Path -LiteralPath $dst) -and (Get-Item -LiteralPath $dst).Length -gt 0) { $ok = $true }
 } catch {
   [Console]::Error.WriteLine($_.Exception.Message)
 } finally {
@@ -239,7 +260,9 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
     const loProfileDir = path.join(cacheDir, `lo_prof_${hash}`);
 
     try {
-      await fsp.copyFile(filePath, srcTemp);
+      // Read/write raw bytes to strip Windows NTFS Zone.Identifier (Mark of the Web / Protected View)
+      const rawBytes = await fsp.readFile(filePath);
+      await fsp.writeFile(srcTemp, rawBytes);
 
       let engine = null;
       const errors = [];
@@ -284,7 +307,7 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
       }
 
       if (!engine) {
-        throw new Error(`Could not convert Word document. ${errors.join(' | ')}`);
+        throw new Error(`Could not convert Word document (mode=${preferredEngine || 'auto'}). ${errors.join(' | ')}`);
       }
 
       const outStat = await fsp.stat(outTemp);
