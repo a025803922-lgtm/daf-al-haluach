@@ -1,4 +1,4 @@
-import { PdfViewer, HIGHLIGHT_COLORS } from './pdf-viewer.js';
+import { PdfViewer, HIGHLIGHT_COLORS, renderPdfThumbnail } from './pdf-viewer.js';
 
 const api = window.classroomAPI;
 const t = (key) => window.dafT(getLang(), key);
@@ -11,6 +11,7 @@ const els = {
   viewerSidebar: document.getElementById('viewer-sidebar'),
   explorerView: document.getElementById('explorer-view'),
   explorerContent: document.getElementById('explorer-content'),
+  letterJumpBar: document.getElementById('letter-jump-bar'),
   pdfView: document.getElementById('pdf-view'),
   pdfScroll: document.getElementById('pdf-scroll'),
   pdfPages: document.getElementById('pdf-pages'),
@@ -28,7 +29,18 @@ const els = {
   pdfHlControls: document.getElementById('pdf-hl-controls'),
   btnHighlight: document.getElementById('btn-highlight'),
   btnBoxHighlight: document.getElementById('btn-box-highlight'),
+  btnHlErase: document.getElementById('btn-hl-erase'),
+  btnSpotlight: document.getElementById('btn-spotlight'),
+  btnLaser: document.getElementById('btn-laser'),
+  btnBlackout: document.getElementById('btn-blackout'),
   hlColorGrid: document.getElementById('hl-color-grid'),
+  spotlightOverlay: document.getElementById('spotlight-overlay'),
+  spotlightTop: document.getElementById('spotlight-top'),
+  spotlightBand: document.getElementById('spotlight-band'),
+  spotlightBottom: document.getElementById('spotlight-bottom'),
+  freezePill: document.getElementById('freeze-pill'),
+  blackoutOverlay: document.getElementById('blackout-overlay'),
+  laserTrail: document.getElementById('laser-trail'),
   pageIndicator: document.getElementById('page-indicator'),
   zoomIndicator: document.getElementById('zoom-indicator'),
   fsRestoreTab: document.getElementById('fs-restore-tab'),
@@ -58,6 +70,21 @@ let lastEntries = [];
 let openTabs = [];
 let activeTabId = null;
 let nextTabSeq = 1;
+let spotlightOn = false;
+const SPOTLIGHT_SIZES = [110, 175, 250];
+let spotlightSizeIdx = 1;
+let spotlightY = 380;
+let laserOn = false;
+const laserPoints = [];
+let laserDots = [];
+let blackoutOn = false;
+let isFrozen = false;
+let selectedLetter = null;
+let folderEntriesRaw = [];
+let thumbRunToken = 0;
+const thumbCache = new Map();
+let sessionSaveTimer = null;
+let restoringSession = false;
 
 function getLang() {
   return config?.ui?.language === 'he' ? 'he' : 'en';
@@ -68,7 +95,51 @@ const pdfViewer = new PdfViewer(els.pdfScroll, els.pdfPages, {
     els.pageIndicator.textContent = `${st.currentPage} / ${st.numPages || 1}`;
     els.zoomIndicator.textContent = `${Math.round(st.zoom * 100)}%`;
   },
+  onHighlightsChange: (filePath, list) => {
+    if (filePath && api.saveAnnotations) {
+      api.saveAnnotations(filePath, list).catch(() => {});
+    }
+  },
+  onHighlightErased: () => {
+    showToast(t('highlightErased'), 1000);
+  },
 });
+
+function persistSession() {
+  if (restoringSession || !config) return;
+  clearTimeout(sessionSaveTimer);
+  sessionSaveTimer = setTimeout(() => {
+    const activeTab = openTabs.find((x) => x.id === activeTabId);
+    const tabs = openTabs.slice(0, 8).map((x) => ({
+      filePath: x.filePath,
+      fileName: x.fileName,
+      kind: x.kind,
+      badge: x.badge,
+      viewState: x.viewState
+        ? {
+            zoom: x.viewState.zoom,
+            rotation: x.viewState.rotation,
+            currentPage: x.viewState.currentPage,
+            scrollTop: x.viewState.scrollTop,
+            scrollLeft: x.viewState.scrollLeft,
+          }
+        : null,
+    }));
+    const activeFilePath = mode !== 'explorer' && activeTab ? activeTab.filePath : '';
+    config.session = { tabs, activeFilePath };
+    api.saveConfig({ session: config.session }).catch(() => {});
+  }, 400);
+}
+
+async function recordRecentFile(filePath, fileName, kind, badge) {
+  if (!filePath || !config) return;
+  const list = Array.isArray(config.explorer?.recentFiles) ? [...config.explorer.recentFiles] : [];
+  const filtered = list.filter((x) => x && x.path && x.path.toLowerCase() !== filePath.toLowerCase());
+  filtered.unshift({ path: filePath, name: fileName, kind: kind || 'pdf', badge: badge || 'PDF', openedAt: Date.now() });
+  const trimmed = filtered.slice(0, 8);
+  config.explorer = { ...(config.explorer || {}), recentFiles: trimmed };
+  api.saveConfig({ explorer: { recentFiles: trimmed } }).catch(() => {});
+}
 
 function showToast(msg, ms = 1800) {
   els.toast.textContent = msg;
@@ -184,7 +255,15 @@ async function activateTab(tabId) {
     switchMode('pdf');
     setLoading(true, `${tab.fileName}...`);
     try {
-      await pdfViewer.open(tab.filePath, tab.bytes, tab.viewState);
+      let viewState = tab.viewState ? { ...tab.viewState } : null;
+      if ((!viewState || !Array.isArray(viewState.highlights) || viewState.highlights.length === 0) && api.getAnnotations) {
+        const saved = await api.getAnnotations(tab.filePath);
+        if (Array.isArray(saved) && saved.length > 0) {
+          viewState = { ...(viewState || {}), highlights: saved };
+        }
+      }
+      await pdfViewer.open(tab.filePath, tab.bytes, viewState);
+      recordRecentFile(tab.filePath, tab.fileName, tab.kind, tab.badge);
     } catch (err) {
       console.error('activateTab PDF error:', err);
       showToast(`Failed to open PDF: ${err.message}`, 3500);
@@ -218,6 +297,7 @@ async function activateTab(tabId) {
     }
   }
   renderTabsBar();
+  persistSession();
 }
 
 function closeTab(tabId) {
@@ -239,6 +319,7 @@ function closeTab(tabId) {
     activeTabId = null;
   }
   renderTabsBar();
+  persistSession();
 }
 
 function cycleNextTab() {
@@ -261,6 +342,10 @@ function switchMode(newMode) {
   els.pdfPageControls.classList.toggle('hidden', newMode !== 'pdf');
   els.pdfHlSep?.classList.toggle('hidden', newMode !== 'pdf');
   els.pdfHlControls?.classList.toggle('hidden', newMode !== 'pdf');
+  els.spotlightOverlay?.classList.toggle('hidden', !(spotlightOn && newMode === 'pdf'));
+  if (newMode !== 'explorer') {
+    els.letterJumpBar?.classList.add('hidden');
+  }
   syncHighlightUI();
 
   if (newMode === 'explorer') {
@@ -283,7 +368,7 @@ function setPureFullscreen(enable) {
   }
 }
 
-function makeCard({ iconClass, iconText, title, subtitle, barPercent, onClick }) {
+function makeCard({ iconClass, iconText, title, subtitle, barPercent, thumbPath, onClick }) {
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'wb-card';
@@ -291,6 +376,13 @@ function makeCard({ iconClass, iconText, title, subtitle, barPercent, onClick })
   const icon = document.createElement('div');
   icon.className = `card-icon ${iconClass}`;
   icon.textContent = iconText;
+  if (thumbPath) {
+    icon.dataset.thumbPath = thumbPath;
+    const cached = thumbCache.get(thumbPath.toLowerCase());
+    if (cached) {
+      applyThumbToIcon(icon, cached);
+    }
+  }
 
   const titleEl = document.createElement('div');
   titleEl.className = 'card-title';
@@ -376,8 +468,51 @@ function renderBreadcrumbs() {
   }
 }
 
+function applyThumbToIcon(iconEl, dataUrl) {
+  if (!iconEl || !dataUrl) return;
+  iconEl.className = 'card-thumb-wrap';
+  iconEl.textContent = '';
+  const img = document.createElement('img');
+  img.className = 'card-thumb';
+  img.src = dataUrl;
+  img.alt = '';
+  img.draggable = false;
+  iconEl.appendChild(img);
+}
+
+async function queuePdfThumbnails() {
+  const token = ++thumbRunToken;
+  const targets = Array.from(els.explorerContent.querySelectorAll('[data-thumb-path]')).slice(0, 24);
+  for (const el of targets) {
+    if (token !== thumbRunToken || mode !== 'explorer') return;
+    const fp = el.dataset.thumbPath;
+    if (!fp) continue;
+    const key = fp.toLowerCase();
+    if (thumbCache.has(key)) {
+      applyThumbToIcon(el, thumbCache.get(key));
+      continue;
+    }
+    try {
+      const raw = await api.readFileBytes(fp);
+      if (token !== thumbRunToken || mode !== 'explorer') return;
+      const url = await renderPdfThumbnail(raw, 140);
+      if (token !== thumbRunToken || mode !== 'explorer') return;
+      if (thumbCache.size >= 80) {
+        const firstKey = thumbCache.keys().next().value;
+        thumbCache.delete(firstKey);
+      }
+      thumbCache.set(key, url);
+      applyThumbToIcon(el, url);
+    } catch {}
+  }
+}
+
 async function goHome(pushHistory = false) {
   switchMode('explorer');
+  thumbRunToken++;
+  selectedLetter = null;
+  folderEntriesRaw = [];
+  els.letterJumpBar?.classList.add('hidden');
   if (pushHistory && currentPath !== null) {
     history.push(currentPath);
     forwardHistory = [];
@@ -389,6 +524,23 @@ async function goHome(pushHistory = false) {
   try {
     const data = await api.getHomeData();
     els.explorerContent.innerHTML = '';
+
+    if (data.recentFiles && data.recentFiles.length > 0) {
+      const block = createSection(t('recentFiles'));
+      for (const r of data.recentFiles) {
+        const isWord = r.kind === 'pdf' && r.badge && r.badge !== 'PDF';
+        const isImg = r.kind === 'image';
+        block.grid.appendChild(makeCard({
+          iconClass: isImg ? 'image' : isWord ? 'word' : 'pdf',
+          iconText: r.badge || 'PDF',
+          title: r.name || r.path.split('\\').pop() || r.path,
+          subtitle: isWord ? 'Word → PDF' : '',
+          thumbPath: !isWord && !isImg ? r.path : '',
+          onClick: () => openFile(r.path),
+        }));
+      }
+      els.explorerContent.appendChild(block.el);
+    }
 
     if (data.pinnedFolders && data.pinnedFolders.length > 0) {
       const block = createSection(t('pinnedFolders'));
@@ -462,6 +614,7 @@ async function goHome(pushHistory = false) {
     }
 
     els.explorerView.scrollTop = 0;
+    queuePdfThumbnails();
   } catch (err) {
     els.explorerContent.innerHTML = `<div class="empty-state">Error: ${err.message}</div>`;
   } finally {
@@ -497,6 +650,7 @@ async function openFolder(dirPath, pushHistory = false) {
     renderBreadcrumbs();
     renderFolderEntries(res.entries || []);
     els.explorerView.scrollTop = 0;
+    queuePdfThumbnails();
   } catch (err) {
     showToast(`${err.message}`, 3200);
   } finally {
@@ -504,9 +658,78 @@ async function openFolder(dirPath, pushHistory = false) {
   }
 }
 
-function renderFolderEntries(entries) {
+function getEntryLetterKey(name) {
+  const s = String(name || '').trim();
+  if (!s) return '#';
+  const ch = s[0];
+  if (/[\u0590-\u05FF]/.test(ch)) return ch;
+  if (/[A-Za-z]/.test(ch)) return ch.toUpperCase();
+  return '#';
+}
+
+function renderLetterJumpBar(entries) {
+  if (!els.letterJumpBar) return;
+  if (!entries || entries.length < 8 || mode !== 'explorer' || !currentPath) {
+    els.letterJumpBar.classList.add('hidden');
+    els.letterJumpBar.innerHTML = '';
+    return;
+  }
+  const lettersSet = new Set(entries.map((e) => getEntryLetterKey(e.name)));
+  if (lettersSet.size < 2) {
+    els.letterJumpBar.classList.add('hidden');
+    els.letterJumpBar.innerHTML = '';
+    return;
+  }
+  const heb = [];
+  const lat = [];
+  let hasOther = false;
+  for (const k of lettersSet) {
+    if (/[\u0590-\u05FF]/.test(k)) heb.push(k);
+    else if (/[A-Z]/.test(k)) lat.push(k);
+    else hasOther = true;
+  }
+  heb.sort((a, b) => a.localeCompare(b, 'he'));
+  lat.sort();
+  const ordered = [...heb, ...lat, ...(hasOther ? ['#'] : [])];
+
+  els.letterJumpBar.innerHTML = '';
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = `letter-btn${selectedLetter === null ? ' active' : ''}`;
+  allBtn.textContent = t('allLetters');
+  allBtn.addEventListener('click', () => {
+    selectedLetter = null;
+    renderFolderEntries(folderEntriesRaw, false);
+    els.explorerView.scrollTop = 0;
+  });
+  els.letterJumpBar.appendChild(allBtn);
+
+  for (const k of ordered) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `letter-btn${selectedLetter === k ? ' active' : ''}`;
+    b.textContent = k;
+    b.addEventListener('click', () => {
+      selectedLetter = selectedLetter === k ? null : k;
+      renderFolderEntries(folderEntriesRaw, false);
+      els.explorerView.scrollTop = 0;
+    });
+    els.letterJumpBar.appendChild(b);
+  }
+  els.letterJumpBar.classList.remove('hidden');
+}
+
+function renderFolderEntries(entries, resetLetter = true) {
+  folderEntriesRaw = entries;
   lastEntries = entries;
-  const filtered = showAllFiles ? entries : entries.filter((e) => e.type === 'folder' || e.type === 'pdf' || e.type === 'word');
+  if (resetLetter) selectedLetter = null;
+
+  const baseFiltered = showAllFiles ? entries : entries.filter((e) => e.type === 'folder' || e.type === 'pdf' || e.type === 'word');
+  renderLetterJumpBar(baseFiltered);
+
+  const filtered = selectedLetter
+    ? baseFiltered.filter((e) => getEntryLetterKey(e.name) === selectedLetter)
+    : baseFiltered;
   els.explorerContent.innerHTML = '';
 
   if (filtered.length === 0) {
@@ -543,10 +766,12 @@ function renderFolderEntries(entries) {
       iconText,
       title: entry.name,
       subtitle: sub,
+      thumbPath: entry.type === 'pdf' ? entry.path : '',
       onClick: () => (entry.type === 'folder' ? openFolder(entry.path, true) : openFile(entry)),
     }));
   }
   els.explorerContent.appendChild(grid);
+  queuePdfThumbnails();
 }
 
 async function openFile(entryOrPath) {
@@ -731,7 +956,8 @@ function openQuickMenu() {
         { label: `← ${t('back')}`, action: () => goBack() },
         { label: `↑ ${t('up')}`, action: () => goUp() },
         { label: showAllFiles ? t('docsAndPdfs') : t('allFiles'), action: () => toggleFilter() },
-        { label: config.explorer.tileSize === 'xl' ? t('large') : t('xl'), action: () => toggleTileSize() },
+        { label: isFrozen ? `❄ ${t('unfreezeScreen')}` : `❄ ${t('freezeScreen')}`, action: () => toggleFreeze() },
+        { label: `⬛ ${t('blackScreen')}`, action: () => setBlackout(!blackoutOn) },
         { label: `⟳ ${t('refresh')}`, action: () => refreshCurrent() },
       ]
     : [
@@ -741,17 +967,20 @@ function openQuickMenu() {
         { label: t('fitW'), action: () => mode === 'pdf' ? pdfViewer.fitWidth() : fitImageWidth() },
         { label: t('fitP'), action: () => mode === 'pdf' ? pdfViewer.fitPage() : fitImagePage() },
         { label: `↻ ${t('rotate')}`, action: () => handleAction('rotate') },
-        { label: `‹ ${t('prevPage')}`, action: () => mode === 'pdf' && pdfViewer.goToPage(pdfViewer.currentPage - 1) },
-        { label: `› ${t('nextPage')}`, action: () => mode === 'pdf' && pdfViewer.goToPage(pdfViewer.currentPage + 1) },
-        { label: `← ${t('backToFiles')}`, action: () => switchMode('explorer') },
-        { label: `＋ ${t('newTab')}`, action: () => switchMode('explorer') },
-        ...(openTabs.length > 1 ? [{ label: `⇄ ${t('nextTab')}`, action: () => cycleNextTab() }] : []),
         ...(mode === 'pdf' ? [
           { label: `🖍 ${pdfViewer.highlightTool === 'text' ? t('highlightOn') : t('highlightOff')}`, action: () => toggleHighlightTool('text') },
           { label: `▭ ${pdfViewer.highlightTool === 'box' ? t('boxOn') : t('boxOff')}`, action: () => toggleHighlightTool('box') },
+          { label: `⌫ ${pdfViewer.highlightTool === 'erase' ? t('eraseOn') : t('eraseOff')}`, action: () => toggleHighlightTool('erase') },
           { label: `↶ ${t('undoHighlight')}`, action: () => handleAction('undo-highlight') },
           { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
+          { label: `🔦 ${spotlightOn ? t('spotlightOn') : t('spotlightOff')}`, action: () => setSpotlight(!spotlightOn) },
+          ...(spotlightOn ? [{ label: `↕ ${t('spotlightSize')}`, action: () => cycleSpotlightSize() }] : []),
         ] : []),
+        { label: `🔴 ${laserOn ? t('laserOn') : t('laserOff')}`, action: () => setLaser(!laserOn) },
+        { label: isFrozen ? `❄ ${t('unfreezeScreen')}` : `❄ ${t('freezeScreen')}`, action: () => toggleFreeze() },
+        { label: `⬛ ${t('blackScreen')}`, action: () => setBlackout(!blackoutOn) },
+        { label: `← ${t('backToFiles')}`, action: () => switchMode('explorer') },
+        ...(openTabs.length > 1 ? [{ label: `⇄ ${t('nextTab')}`, action: () => cycleNextTab() }] : []),
         ...(activeTabId ? [{ label: `× ${t('closeTab')}`, action: () => closeTab(activeTabId) }] : []),
       ];
 
@@ -819,18 +1048,26 @@ function syncHighlightUI() {
 
   els.btnHighlight?.classList.toggle('active', tool === 'text');
   els.btnBoxHighlight?.classList.toggle('active', tool === 'box');
+  els.btnHlErase?.classList.toggle('active', tool === 'erase');
+  els.btnSpotlight?.classList.toggle('active', spotlightOn);
+  els.btnLaser?.classList.toggle('active', laserOn);
+  els.btnBlackout?.classList.toggle('active', blackoutOn);
   els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
     sw.classList.toggle('active', sw.dataset.hlColor === colKey);
   });
-  els.cursor.classList.toggle('highlight-active', mode === 'pdf' && Boolean(tool));
+  els.cursor.classList.toggle('highlight-active', mode === 'pdf' && (tool === 'text' || tool === 'box'));
+  els.cursor.classList.toggle('cursor-erase', mode === 'pdf' && tool === 'erase');
+  els.cursor.classList.toggle('cursor-laser', laserOn && !(mode === 'pdf' && tool));
 }
 
 function toggleHighlightTool(tool) {
   const next = pdfViewer.highlightTool === tool ? null : tool;
+  if (next && laserOn) setLaser(false);
   pdfViewer.setHighlightTool(next);
   syncHighlightUI();
   if (next === 'text') showToast(t('highlightOnToast'), 1800);
   else if (next === 'box') showToast(t('boxOnToast'), 1800);
+  else if (next === 'erase') showToast(t('eraseOnToast'), 1800);
   else showToast(t('highlightOffToast'), 1500);
 }
 
@@ -838,6 +1075,87 @@ function setHighlightColor(colorKey) {
   if (!HIGHLIGHT_COLORS[colorKey]) return;
   pdfViewer.setHighlightColor(colorKey);
   syncHighlightUI();
+}
+
+function updateSpotlightPos(y) {
+  if (typeof y === 'number') spotlightY = y;
+  if (!spotlightOn || !els.spotlightOverlay) return;
+  const bandH = SPOTLIGHT_SIZES[spotlightSizeIdx] || 175;
+  const totalH = window.innerHeight || 800;
+  const topH = Math.max(0, Math.min(totalH - bandH, Math.round(spotlightY - bandH / 2)));
+  const botH = Math.max(0, totalH - topH - bandH);
+  els.spotlightTop.style.height = `${topH}px`;
+  els.spotlightBand.style.height = `${bandH}px`;
+  els.spotlightBottom.style.height = `${botH}px`;
+}
+
+function setSpotlight(enable) {
+  spotlightOn = Boolean(enable);
+  els.spotlightOverlay?.classList.toggle('hidden', !(spotlightOn && mode === 'pdf'));
+  if (spotlightOn) updateSpotlightPos(spotlightY);
+  syncHighlightUI();
+}
+
+function cycleSpotlightSize() {
+  spotlightSizeIdx = (spotlightSizeIdx + 1) % SPOTLIGHT_SIZES.length;
+  updateSpotlightPos(spotlightY);
+  showToast(`${t('spotlightSize')}: ${SPOTLIGHT_SIZES[spotlightSizeIdx]}px`, 900);
+}
+
+function ensureLaserDots() {
+  if (laserDots.length > 0 || !els.laserTrail) return;
+  for (let i = 0; i < 6; i++) {
+    const d = document.createElement('div');
+    d.className = 'laser-dot';
+    d.style.opacity = '0';
+    els.laserTrail.appendChild(d);
+    laserDots.push(d);
+  }
+}
+
+function pushLaserTrail(x, y) {
+  if (!laserOn) return;
+  ensureLaserDots();
+  laserPoints.unshift({ x, y });
+  if (laserPoints.length > 6) laserPoints.length = 6;
+  for (let i = 0; i < laserDots.length; i++) {
+    const p = laserPoints[i];
+    if (!p) {
+      laserDots[i].style.opacity = '0';
+      continue;
+    }
+    const scale = 1 - i * 0.14;
+    laserDots[i].style.transform = `translate(${p.x}px, ${p.y}px) scale(${scale})`;
+    laserDots[i].style.opacity = String(Math.max(0, 0.55 - i * 0.09));
+  }
+}
+
+function setLaser(enable) {
+  laserOn = Boolean(enable);
+  if (laserOn && pdfViewer.highlightTool) {
+    pdfViewer.setHighlightTool(null);
+  }
+  if (!laserOn) {
+    laserPoints.length = 0;
+    for (const d of laserDots) d.style.opacity = '0';
+  }
+  els.laserTrail?.classList.toggle('hidden', !laserOn);
+  syncHighlightUI();
+}
+
+function setBlackout(enable) {
+  blackoutOn = Boolean(enable);
+  if (blackoutOn && isFrozen && api.setProjectorFrozen) {
+    api.setProjectorFrozen(false);
+  }
+  els.blackoutOverlay?.classList.toggle('hidden', !blackoutOn);
+  syncHighlightUI();
+}
+
+async function toggleFreeze() {
+  if (api.setProjectorFrozen) {
+    await api.setProjectorFrozen(!isFrozen);
+  }
 }
 
 function refreshCurrent() {
@@ -922,8 +1240,26 @@ async function handleAction(type, payload = {}) {
     case 'toggle-box-highlight':
       if (mode === 'pdf') toggleHighlightTool('box');
       break;
+    case 'toggle-erase-highlight':
+      if (mode === 'pdf') toggleHighlightTool('erase');
+      break;
     case 'set-highlight-color':
       if (payload.color) setHighlightColor(payload.color);
+      break;
+    case 'toggle-spotlight':
+      setSpotlight(!spotlightOn);
+      break;
+    case 'cycle-spotlight-size':
+      cycleSpotlightSize();
+      break;
+    case 'toggle-laser':
+      setLaser(!laserOn);
+      break;
+    case 'toggle-blackout':
+      setBlackout(!blackoutOn);
+      break;
+    case 'toggle-freeze':
+      toggleFreeze();
       break;
     case 'undo-highlight':
       if (mode === 'pdf') {
@@ -936,6 +1272,10 @@ async function handleAction(type, payload = {}) {
       }
       break;
     case 'right-click':
+      if (blackoutOn) {
+        setBlackout(false);
+        return;
+      }
       if (!els.quickMenuOverlay.classList.contains('hidden')) {
         closeQuickMenu();
         return;
@@ -993,8 +1333,16 @@ els.btnBoxHighlight?.addEventListener('click', () => toggleHighlightTool('box'))
 els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
   sw.addEventListener('click', () => setHighlightColor(sw.dataset.hlColor));
 });
+els.btnHlErase?.addEventListener('click', () => toggleHighlightTool('erase'));
 document.getElementById('btn-hl-undo')?.addEventListener('click', () => handleAction('undo-highlight'));
 document.getElementById('btn-hl-clear')?.addEventListener('click', () => handleAction('clear-highlights'));
+els.btnSpotlight?.addEventListener('click', () => setSpotlight(!spotlightOn));
+els.btnLaser?.addEventListener('click', () => setLaser(!laserOn));
+els.btnBlackout?.addEventListener('click', () => setBlackout(!blackoutOn));
+els.blackoutOverlay?.addEventListener('click', () => setBlackout(false));
+els.pdfView?.addEventListener('mousemove', (e) => {
+  if (spotlightOn) updateSpotlightPos(e.clientY);
+});
 document.getElementById('btn-exp-scroll-up').addEventListener('click', () => handleAction('scroll-up'));
 document.getElementById('btn-exp-scroll-down').addEventListener('click', () => handleAction('scroll-down'));
 document.getElementById('btn-view-scroll-up').addEventListener('click', () => handleAction('scroll-up'));
@@ -1006,6 +1354,8 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 // Virtual AirMouse cursor updates
 api.onCursor(({ x, y }) => {
   els.cursor.style.transform = `translate(${x}px, ${y}px)`;
+  if (spotlightOn) updateSpotlightPos(y);
+  if (laserOn) pushLaserTrail(x, y);
   if (pureFullscreen) {
     const winW = window.innerWidth || 1280;
     if (x >= winW - 22) els.fsRestoreTab.classList.remove('hidden');
@@ -1026,10 +1376,17 @@ api.onWhiteboardConfig((next) => {
   config = next;
   applyLanguageAndTheme();
   if (langChanged && mode === 'explorer') {
-    if (currentPath) renderFolderEntries(lastEntries);
+    if (currentPath) renderFolderEntries(lastEntries, false);
     else goHome(false);
   }
 });
+
+if (api.onWhiteboardFreezeState) {
+  api.onWhiteboardFreezeState((frozen) => {
+    isFrozen = Boolean(frozen);
+    els.freezePill?.classList.toggle('hidden', !isFrozen);
+  });
+}
 
 // Smoke test hook
 window.__wbTest = {
@@ -1049,15 +1406,59 @@ window.__wbTest = {
     currentPath,
     pureFullscreen,
     lang: getLang(),
+    spotlightOn,
+    laserOn,
+    blackoutOn,
+    frozen: isFrozen,
+    letterJumpCount: els.letterJumpBar ? els.letterJumpBar.querySelectorAll('.letter-btn').length : 0,
     homeBtnText: document.getElementById('btn-home').textContent.trim(),
     ...pdfViewer.getState(),
   }),
 };
 
+async function restoreLastSession() {
+  const sess = config?.session;
+  if (!sess || !Array.isArray(sess.tabs) || sess.tabs.length === 0) return false;
+  restoringSession = true;
+  let restoredAny = false;
+  try {
+    for (const st of sess.tabs) {
+      if (!st || !st.filePath) continue;
+      try {
+        const chk = await api.validatePath(st.filePath);
+        if (!chk || !chk.ok) continue;
+        await openFile(st.filePath);
+        const tab = openTabs.find((x) => x.filePath.toLowerCase() === st.filePath.toLowerCase());
+        if (tab && st.viewState) {
+          tab.viewState = { ...(tab.viewState || {}), ...st.viewState };
+        }
+        restoredAny = true;
+      } catch {}
+    }
+    if (restoredAny && sess.activeFilePath) {
+      const target = openTabs.find((x) => x.filePath.toLowerCase() === sess.activeFilePath.toLowerCase());
+      if (target) await activateTab(target.id);
+    } else if (restoredAny) {
+      switchMode('explorer');
+    }
+  } finally {
+    restoringSession = false;
+  }
+  return restoredAny;
+}
+
 async function init() {
   config = await api.getConfig();
+  if (api.getProjectorFrozen) {
+    isFrozen = Boolean(await api.getProjectorFrozen());
+    els.freezePill?.classList.toggle('hidden', !isFrozen);
+  }
   applyLanguageAndTheme();
   await goHome(false);
+  const isSmoke = api.isSmokeTest ? await api.isSmokeTest() : false;
+  if (!isSmoke && config?.explorer?.restoreSession !== false) {
+    await restoreLastSession();
+  }
 }
 
 init();

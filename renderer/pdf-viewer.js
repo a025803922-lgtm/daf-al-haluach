@@ -11,11 +11,44 @@ export const HIGHLIGHT_COLORS = {
   purple: { swatch: '#a855f7', fill: '#d8b4fe', boxFill: 'rgba(216, 180, 254, 0.28)', border: '#9333ea', cursor: '#c084fc', text: '#ffffff' },
 };
 
+export async function renderPdfThumbnail(arrayBuffer, maxW = 140) {
+  let doc = null;
+  try {
+    const src = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+    const bytes = src.slice();
+    const task = pdfjsLib.getDocument({
+      data: bytes,
+      cMapUrl: 'app://local/vendor/pdfjs/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: 'app://local/vendor/pdfjs/standard_fonts/',
+    });
+    doc = await task.promise;
+    const page = await doc.getPage(1);
+    const vp1 = page.getViewport({ scale: 1.0 });
+    const scale = Math.min(maxW / Math.max(1, vp1.width), (maxW * 1.4) / Math.max(1, vp1.height));
+    const vp = page.getViewport({ scale: Math.max(0.1, scale) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(vp.width));
+    canvas.height = Math.max(1, Math.round(vp.height));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    return canvas.toDataURL('image/jpeg', 0.78);
+  } finally {
+    if (doc) {
+      try { doc.destroy(); } catch {}
+    }
+  }
+}
+
 export class PdfViewer {
   constructor(scrollEl, pagesEl, callbacks = {}) {
     this.scrollEl = scrollEl;
     this.pagesEl = pagesEl;
     this.onChange = callbacks.onChange || (() => {});
+    this.onHighlightsChange = callbacks.onHighlightsChange || (() => {});
+    this.onHighlightErased = callbacks.onHighlightErased || (() => {});
     this.pdfDoc = null;
     this.numPages = 0;
     this.currentPage = 1;
@@ -77,6 +110,11 @@ export class PdfViewer {
       const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
       const startX = clamp(e.clientX - slotRect.left, 0, slotRect.width);
       const startY = clamp(e.clientY - slotRect.top, 0, slotRect.height);
+
+      if (this.highlightTool === 'erase') {
+        this._eraseHighlightAt(pageNum, startX, startY);
+        return;
+      }
 
       const preview = document.createElement('div');
       preview.className = 'pdf-hl-preview';
@@ -309,7 +347,45 @@ export class PdfViewer {
 
     this.highlights.push({ id: this.nextHighlightId++, page: pageNum, kind, color, rects: pdfRects });
     this._renderPageHighlights(pageNum);
+    this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
     this.onChange(this.getState());
+  }
+
+  _eraseHighlightAt(pageNum, cx, cy) {
+    const vp = this.pageViewports.get(pageNum);
+    if (!vp) return false;
+    for (let i = this.highlights.length - 1; i >= 0; i--) {
+      const h = this.highlights[i];
+      if (h.page !== pageNum) continue;
+      const pad = h.kind === 'box' ? 10 : 4;
+      const hit = h.rects.some((r) => {
+        const vr = vp.convertToViewportRectangle(r);
+        const l = Math.min(vr[0], vr[2]);
+        const rr = Math.max(vr[0], vr[2]);
+        const t = Math.min(vr[1], vr[3]);
+        const b = Math.max(vr[1], vr[3]);
+        return cx >= l - pad && cx <= rr + pad && cy >= t - pad && cy <= b + pad;
+      });
+      if (hit) {
+        this.highlights.splice(i, 1);
+        this._renderPageHighlights(pageNum);
+        this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
+        this.onChange(this.getState());
+        this.onHighlightErased();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getSerializedHighlights() {
+    return this.highlights.map((h) => ({
+      id: h.id,
+      page: h.page,
+      kind: h.kind || 'text',
+      color: h.color || 'yellow',
+      rects: h.rects.map((r) => [...r]),
+    }));
   }
 
   _renderPageHighlights(pageNum) {
@@ -355,9 +431,10 @@ export class PdfViewer {
   }
 
   setHighlightTool(tool) {
-    this.highlightTool = tool === 'text' || tool === 'box' ? tool : null;
+    this.highlightTool = tool === 'text' || tool === 'box' || tool === 'erase' ? tool : null;
     this.highlightMode = Boolean(this.highlightTool);
     this.scrollEl.classList.toggle('highlight-mode', this.highlightMode);
+    this.scrollEl.classList.toggle('erase-mode', this.highlightTool === 'erase');
     this.onChange(this.getState());
   }
 
@@ -375,6 +452,7 @@ export class PdfViewer {
     if (this.highlights.length === 0) return false;
     const removed = this.highlights.pop();
     this._renderPageHighlights(removed.page);
+    this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
     this.onChange(this.getState());
     return true;
   }
@@ -399,6 +477,9 @@ export class PdfViewer {
       this.highlights = [];
     }
     for (const p of pages) this._renderPageHighlights(p);
+    if (removedCount > 0) {
+      this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
+    }
     this.onChange(this.getState());
     return removedCount;
   }

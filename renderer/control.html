@@ -45,6 +45,10 @@
         <button class="ctrl-btn" data-wb="prev-page">‹ <span data-i18n="prevPage">Prev</span></button>
         <button class="ctrl-btn" data-wb="next-page"><span data-i18n="nextPage">Next</span> ›</button>
         <button class="ctrl-btn" data-wb="toggle-fullscreen">⛶ <span data-i18n="fullscreen">Full</span></button>
+        <button id="btn-ctrl-freeze" class="ctrl-btn">❄ <span data-i18n="ctrlFreeze">Freeze</span></button>
+        <button class="ctrl-btn" data-wb="toggle-blackout">⬛ <span data-i18n="ctrlBlack">Black</span></button>
+        <button class="ctrl-btn" data-wb="toggle-spotlight">🔦 <span data-i18n="ctrlSpot">Spot</span></button>
+        <button class="ctrl-btn" data-wb="toggle-laser">🔴 <span data-i18n="ctrlLaser">Laser</span></button>
       </div>
       <div class="hint-line" data-i18n="previewHint">Tip: You can click & scroll directly inside the preview above with your PC mouse.</div>
     </section>
@@ -269,6 +273,10 @@
         <label class="checkbox-row">
           <input id="sys-startup" type="checkbox" />
           <span data-i18n="startupLabel">Start דף על הלוח automatically when PC turns on</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="exp-restore-session" type="checkbox" checked />
+          <span data-i18n="restoreSessionLabel">Restore last open PDF tabs on startup</span>
         </label>
 
         <div class="section-divider" id="updates-section" data-i18n="updatesTitle">Online Updates (GitHub)</div>

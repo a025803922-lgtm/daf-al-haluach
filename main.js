@@ -89,6 +89,12 @@ const DEFAULT_CONFIG = {
     theme: 'dark',
     wordEngine: 'auto',
     libreOfficePath: '',
+    recentFiles: [],
+    restoreSession: true,
+  },
+  session: {
+    tabs: [],
+    activeFilePath: '',
   },
   ui: {
     language: 'en',
@@ -122,6 +128,10 @@ function deepMerge(target, source) {
 
 let configPath = '';
 let config = deepMerge(DEFAULT_CONFIG, {});
+let annotationsPath = '';
+let annotationsMap = {};
+let projectorFrozen = false;
+let lastLiveJpeg = null;
 let whiteboardWin = null;
 let controlWin = null;
 let tray = null;
@@ -160,6 +170,48 @@ function saveConfig() {
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
   } catch (err) {
     console.warn('Failed to save config:', err.message);
+  }
+}
+
+function loadAnnotations() {
+  annotationsPath = path.join(app.getPath('userData'), 'annotations.json');
+  try {
+    if (fs.existsSync(annotationsPath)) {
+      const parsed = JSON.parse(fs.readFileSync(annotationsPath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        annotationsMap = parsed;
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to load annotations:', err.message);
+    annotationsMap = {};
+  }
+}
+
+function saveAnnotations() {
+  try {
+    const keys = Object.keys(annotationsMap);
+    if (keys.length > 200) {
+      for (const k of keys.slice(0, keys.length - 200)) {
+        delete annotationsMap[k];
+      }
+    }
+    fs.mkdirSync(path.dirname(annotationsPath), { recursive: true });
+    fs.writeFileSync(annotationsPath, JSON.stringify(annotationsMap), 'utf8');
+  } catch (err) {
+    console.warn('Failed to save annotations:', err.message);
+  }
+}
+
+function setProjectorFrozen(enable) {
+  projectorFrozen = Boolean(enable);
+  if (!projectorFrozen && streamer && lastLiveJpeg) {
+    streamer.setFrame(lastLiveJpeg);
+  }
+  pushControlEvent('control:freeze-state', projectorFrozen);
+  pushWhiteboardEvent('whiteboard:freeze-state', projectorFrozen);
+  if (streamer) {
+    streamer._log(projectorFrozen ? 'Projector stream FROZEN' : 'Projector stream UNFROZEN');
   }
 }
 
@@ -617,7 +669,8 @@ function createWhiteboardWindow() {
       }
     }
 
-    if (streamer) {
+    lastLiveJpeg = jpg;
+    if (streamer && !projectorFrozen) {
       streamer.setFrame(jpg);
     }
 
@@ -854,9 +907,32 @@ function registerIPC() {
       quickFolders,
       pinnedFolders: config.explorer.pinnedFolders || [],
       networkShares: config.explorer.networkShares || [],
+      recentFiles: (config.explorer.recentFiles || []).filter((r) => r && r.path && fs.existsSync(r.path)).slice(0, 6),
       sampleDir: SAMPLE_DIR,
     };
   });
+
+  ipcMain.handle('annotations:get', (_e, filePath) => {
+    const k = String(filePath || '').trim().toLowerCase();
+    return k && Array.isArray(annotationsMap[k]) ? annotationsMap[k] : [];
+  });
+  ipcMain.handle('annotations:save', (_e, filePath, list) => {
+    const k = String(filePath || '').trim().toLowerCase();
+    if (!k) return false;
+    if (!Array.isArray(list) || list.length === 0) {
+      delete annotationsMap[k];
+    } else {
+      annotationsMap[k] = list;
+    }
+    saveAnnotations();
+    return true;
+  });
+  ipcMain.handle('projector:getFrozen', () => projectorFrozen);
+  ipcMain.handle('projector:setFrozen', (_e, enable) => {
+    setProjectorFrozen(enable);
+    return projectorFrozen;
+  });
+  ipcMain.handle('system:isSmokeTest', () => IS_SMOKE_TEST);
 
   ipcMain.handle('fs:listDir', async (_e, dirPath) => fsService.listDirectory(dirPath));
   ipcMain.handle('fs:validatePath', async (_e, targetPath) => fsService.validatePath(targetPath));
@@ -1318,6 +1394,83 @@ async function runSmokeTest() {
       throw new Error('Box Highlighter smoke test failed: ' + JSON.stringify(boxAfter));
     }
 
+    // Auto-save Annotations + Tap-to-Erase + Spotlight/Laser/Blackout/Freeze smoke tests
+    const saveKey = samplePdf.trim().toLowerCase();
+    const eraseSetup = await whiteboardWin.webContents.executeJavaScript(`
+      (async () => {
+        window.__wbTest.action('set-highlight-color', { color: 'green' });
+        window.__wbTest.action('toggle-box-highlight');
+        await new Promise(r => setTimeout(r, 80));
+        const slot = document.querySelector('.pdf-page-slot');
+        const r = slot.getBoundingClientRect();
+        return {
+          x1: Math.round(r.left + r.width * 0.25),
+          y1: Math.round(r.top + r.height * 0.22),
+          x2: Math.round(r.left + r.width * 0.65),
+          y2: Math.round(r.top + r.height * 0.34),
+        };
+      })();
+    `);
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: eraseSetup.x1, y: eraseSetup.y1 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: eraseSetup.x1, y: eraseSetup.y1, button: 'left', clickCount: 1 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: eraseSetup.x2, y: eraseSetup.y2 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: eraseSetup.x2, y: eraseSetup.y2, button: 'left', clickCount: 1 });
+    await new Promise((r) => setTimeout(r, 300));
+    const savedCount = (annotationsMap[saveKey] || []).length;
+
+    await whiteboardWin.webContents.executeJavaScript(`
+      (async () => {
+        window.__wbTest.action('toggle-erase-highlight');
+        await new Promise(r => setTimeout(r, 80));
+      })();
+    `);
+    const midX = Math.round((eraseSetup.x1 + eraseSetup.x2) / 2);
+    const midY = Math.round((eraseSetup.y1 + eraseSetup.y2) / 2);
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: midX, y: midY });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: midX, y: midY, button: 'left', clickCount: 1 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: midX, y: midY, button: 'left', clickCount: 1 });
+    await new Promise((r) => setTimeout(r, 250));
+    const afterEraseCount = (annotationsMap[saveKey] || []).length;
+
+    const overlaysRes = await whiteboardWin.webContents.executeJavaScript(`
+      (async () => {
+        window.__wbTest.action('toggle-erase-highlight');
+        window.__wbTest.action('toggle-spotlight');
+        const spotOn = window.__wbTest.getState().spotlightOn;
+        window.__wbTest.action('toggle-spotlight');
+        const spotOff = window.__wbTest.getState().spotlightOn;
+        window.__wbTest.action('toggle-laser');
+        const laserOn = window.__wbTest.getState().laserOn;
+        window.__wbTest.action('toggle-laser');
+        const laserOff = window.__wbTest.getState().laserOn;
+        window.__wbTest.action('toggle-blackout');
+        const blackOn = window.__wbTest.getState().blackoutOn;
+        window.__wbTest.action('toggle-blackout');
+        const blackOff = window.__wbTest.getState().blackoutOn;
+        const hlCount = window.__wbTest.getState().highlightCount;
+        return { hlCount, spotOn, spotOff, laserOn, laserOff, blackOn, blackOff };
+      })();
+    `);
+    setProjectorFrozen(true);
+    await new Promise((r) => setTimeout(r, 80));
+    const frozenOn = await whiteboardWin.webContents.executeJavaScript(`window.__wbTest.getState().frozen`);
+    setProjectorFrozen(false);
+    await new Promise((r) => setTimeout(r, 80));
+    const frozenOff = await whiteboardWin.webContents.executeJavaScript(`window.__wbTest.getState().frozen`);
+
+    console.log('v1.5 Features Test:', JSON.stringify({ savedCount, afterEraseCount, ...overlaysRes, frozenOn, frozenOff }));
+    if (
+      savedCount !== 1 ||
+      afterEraseCount !== 0 ||
+      overlaysRes.hlCount !== 0 ||
+      !overlaysRes.spotOn || overlaysRes.spotOff ||
+      !overlaysRes.laserOn || overlaysRes.laserOff ||
+      !overlaysRes.blackOn || overlaysRes.blackOff ||
+      !frozenOn || frozenOff
+    ) {
+      throw new Error('v1.5 Features smoke test failed');
+    }
+
     if (!NO_PROJECTOR) {
       console.log('Running 10-second live stability test against projector...');
       let connectedOnce = false;
@@ -1365,6 +1518,7 @@ if (!IS_SMOKE_TEST) {
 
 app.whenReady().then(() => {
   loadConfig();
+  loadAnnotations();
   registerAppProtocol();
   registerIPC();
 

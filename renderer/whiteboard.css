@@ -98,6 +98,50 @@ body.theme-light .sidebar {
   gap: 5px;
 }
 
+.sb-triple {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+#viewer-sidebar {
+  padding: 8px 8px;
+  gap: 5px;
+}
+
+#viewer-sidebar .wb-btn {
+  min-height: 40px;
+  padding: 3px 4px;
+}
+
+#viewer-sidebar .wb-btn-half {
+  min-height: 38px;
+  padding: 3px 2px;
+}
+
+#viewer-sidebar .wb-btn-sm {
+  min-height: 36px;
+  padding: 2px;
+}
+
+#viewer-sidebar .wb-btn-sm .btn-icon {
+  font-size: 18px;
+}
+
+#viewer-sidebar .page-indicator,
+#viewer-sidebar .zoom-indicator {
+  padding: 4px 4px;
+  font-size: 15px;
+}
+
+#viewer-sidebar .scroll-btn {
+  height: 48px;
+}
+
+#viewer-sidebar .hl-swatch {
+  height: 22px;
+}
+
 .sb-sep {
   height: 1px;
   background: var(--border);
@@ -169,6 +213,27 @@ body.theme-light .sidebar {
 .wb-btn-hl.active:hover {
   filter: brightness(0.95);
   color: var(--hl-active-text, #0f172a);
+}
+
+.wb-btn-erase.active {
+  background: #e11d48;
+  border-color: #fda4af;
+  color: #fff;
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.35);
+}
+
+.wb-btn-spot.active {
+  background: #f59e0b;
+  border-color: #fde68a;
+  color: #0f172a;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35);
+}
+
+.wb-btn-laser.active {
+  background: #ef4444;
+  border-color: #fca5a5;
+  color: #fff;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.4);
 }
 
 .hl-color-grid {
@@ -854,6 +919,173 @@ body.theme-light .viewer-view {
 
 .whiteboard-cursor.highlight-active svg path:first-child {
   fill: var(--hl-cursor-color, #fde047);
+}
+
+.whiteboard-cursor.cursor-erase svg path:first-child {
+  fill: #f43f5e;
+  stroke: #fff;
+}
+
+.whiteboard-cursor.cursor-laser svg {
+  opacity: 0;
+}
+
+.whiteboard-cursor.cursor-laser::after {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: -11px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #ff2e2e 38%, rgba(239, 68, 68, 0.85) 68%, rgba(239, 68, 68, 0) 100%);
+  box-shadow: 0 0 18px 8px rgba(239, 68, 68, 0.85), 0 0 36px 14px rgba(239, 68, 68, 0.45);
+}
+
+/* Quick-Jump Letter Bar */
+.letter-jump-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 18px;
+  background: var(--bg-elev);
+  border-bottom: 2px solid var(--border);
+  flex-shrink: 0;
+}
+
+.letter-btn {
+  min-width: 42px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 800;
+  cursor: none;
+}
+
+.letter-btn:hover {
+  border-color: var(--accent);
+}
+
+.letter-btn.active {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* PDF Page-1 Thumbnail inside Explorer Card */
+.card-thumb-wrap {
+  width: 68px;
+  height: 82px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  border: 2px solid var(--border);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+body.tile-xl .card-thumb-wrap {
+  width: 82px;
+  height: 98px;
+}
+
+.card-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Spotlight Reading Strip */
+.spotlight-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: var(--sidebar-w);
+  bottom: 0;
+  pointer-events: none;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+}
+
+body.pure-fullscreen .spotlight-overlay {
+  right: 0;
+}
+
+.spotlight-dim {
+  background: rgba(2, 6, 23, 0.68);
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.spotlight-band {
+  width: 100%;
+  background: transparent;
+  border-top: 2px solid rgba(250, 204, 21, 0.55);
+  border-bottom: 2px solid rgba(250, 204, 21, 0.55);
+  flex-shrink: 0;
+}
+
+/* Blank Black Page Overlay */
+.blackout-overlay {
+  position: fixed;
+  inset: 0;
+  background: #000000;
+  z-index: 950;
+  cursor: none;
+}
+
+/* Freeze Indicator Pill */
+.freeze-pill {
+  position: fixed;
+  top: 12px;
+  left: 16px;
+  background: rgba(14, 165, 233, 0.94);
+  color: #fff;
+  border: 2px solid #bae6fd;
+  border-radius: 99px;
+  padding: 6px 16px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  z-index: 110;
+  pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* Laser Pointer Trail */
+.laser-trail {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9990;
+}
+
+.laser-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 12px 4px rgba(239, 68, 68, 0.65);
+  pointer-events: none;
+}
+
+.pdf-scroll.erase-mode .pdf-hl-rect {
+  cursor: none;
 }
 
 /* Custom large scrollbars */

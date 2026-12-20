@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('classroomAPI', {
   validatePath: (targetPath) => ipcRenderer.invoke('fs:validatePath', targetPath),
   readFileBytes: (filePath) => ipcRenderer.invoke('fs:readFileBytes', filePath),
   openWordAsPdf: (filePath) => ipcRenderer.invoke('fs:openWordAsPdf', filePath),
+  getAnnotations: (filePath) => ipcRenderer.invoke('annotations:get', filePath),
+  saveAnnotations: (filePath, list) => ipcRenderer.invoke('annotations:save', filePath, list),
   detectWordEngines: () => ipcRenderer.invoke('word:detectEngines'),
   clearWordCache: () => ipcRenderer.invoke('word:clearCache'),
   browseExe: () => ipcRenderer.invoke('system:browseExe'),
@@ -27,6 +29,8 @@ contextBridge.exposeInMainWorld('classroomAPI', {
 
   // Projector streamer
   getProjectorStatus: () => ipcRenderer.invoke('projector:getStatus'),
+  getProjectorFrozen: () => ipcRenderer.invoke('projector:getFrozen'),
+  setProjectorFrozen: (enable) => ipcRenderer.invoke('projector:setFrozen', enable),
   reconnectProjector: () => ipcRenderer.invoke('projector:reconnectNow'),
   stopProjector: () => ipcRenderer.invoke('projector:stop'),
   startProjector: () => ipcRenderer.invoke('projector:start'),
@@ -43,6 +47,7 @@ contextBridge.exposeInMainWorld('classroomAPI', {
 
   // System
   getAppVersion: () => ipcRenderer.invoke('system:getVersion'),
+  isSmokeTest: () => ipcRenderer.invoke('system:isSmokeTest'),
   browseFolder: () => ipcRenderer.invoke('system:browseFolder'),
   getStartupStatus: () => ipcRenderer.invoke('system:getStartupStatus'),
   setStartup: (enable) => ipcRenderer.invoke('system:setStartup', enable),
@@ -54,8 +59,10 @@ contextBridge.exposeInMainWorld('classroomAPI', {
   onAirmouseAction: (cb) => subscribe('whiteboard:airmouse-action', cb),
   onWhiteboardConfig: (cb) => subscribe('whiteboard:config-updated', cb),
   onWhiteboardProjectorStatus: (cb) => subscribe('whiteboard:projector-status', cb),
+  onWhiteboardFreezeState: (cb) => subscribe('whiteboard:freeze-state', cb),
 
   onPreviewFrame: (cb) => subscribe('control:preview-frame', cb),
+  onFreezeState: (cb) => subscribe('control:freeze-state', cb),
   onProjectorStatus: (cb) => subscribe('control:projector-status', cb),
   onProjectorLog: (cb) => subscribe('control:projector-log', cb),
   onDevices: (cb) => subscribe('control:devices', cb),

@@ -17,6 +17,7 @@
     <div id="breadcrumbs-bar" class="breadcrumbs-bar">
       <div id="breadcrumbs" class="breadcrumbs" dir="auto">Home</div>
     </div>
+    <div id="letter-jump-bar" class="letter-jump-bar hidden"></div>
     <div id="explorer-content" class="explorer-content"></div>
   </main>
 
@@ -129,10 +130,19 @@
         <button type="button" class="hl-swatch" data-hl-color="orange" style="background:#f97316" title="Orange"></button>
         <button type="button" class="hl-swatch" data-hl-color="purple" style="background:#a855f7" title="Purple"></button>
       </div>
-      <div class="sb-pair">
-        <button id="btn-hl-undo" class="wb-btn wb-btn-half" title="Undo Highlight"><span class="btn-icon">↶</span></button>
-        <button id="btn-hl-clear" class="wb-btn wb-btn-half" title="Clear Highlights"><span class="btn-icon">✕</span></button>
+      <div class="sb-triple">
+        <button id="btn-hl-erase" class="wb-btn wb-btn-sm wb-btn-erase" title="Tap-to-Erase"><span class="btn-icon">⌫</span></button>
+        <button id="btn-hl-undo" class="wb-btn wb-btn-sm" title="Undo Highlight"><span class="btn-icon">↶</span></button>
+        <button id="btn-hl-clear" class="wb-btn wb-btn-sm" title="Clear Highlights"><span class="btn-icon">✕</span></button>
       </div>
+    </div>
+
+    <div class="sb-sep"></div>
+
+    <div class="sb-triple" id="pdf-present-controls">
+      <button id="btn-spotlight" class="wb-btn wb-btn-sm wb-btn-spot" title="Spotlight Strip"><span class="btn-icon">🔦</span></button>
+      <button id="btn-laser" class="wb-btn wb-btn-sm wb-btn-laser" title="Laser Pointer"><span class="btn-icon">🔴</span></button>
+      <button id="btn-blackout" class="wb-btn wb-btn-sm" title="Blank Black Screen"><span class="btn-icon">⬛</span></button>
     </div>
 
     <div class="sb-spacer"></div>
@@ -163,6 +173,22 @@
 
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
+
+  <!-- Spotlight Reading Strip Overlay -->
+  <div id="spotlight-overlay" class="spotlight-overlay hidden">
+    <div id="spotlight-top" class="spotlight-dim"></div>
+    <div id="spotlight-band" class="spotlight-band"></div>
+    <div id="spotlight-bottom" class="spotlight-dim"></div>
+  </div>
+
+  <!-- Freeze Screen Indicator Pill -->
+  <div id="freeze-pill" class="freeze-pill hidden" data-i18n="frozenBadge">❄ FROZEN</div>
+
+  <!-- Blank Black Page Overlay -->
+  <div id="blackout-overlay" class="blackout-overlay hidden"></div>
+
+  <!-- Laser Pointer Trail Container -->
+  <div id="laser-trail" class="laser-trail hidden"></div>
 
   <!-- High-Visibility Virtual AirMouse Cursor -->
   <div id="whiteboard-cursor" class="whiteboard-cursor" style="transform: translate(600px, 400px);">

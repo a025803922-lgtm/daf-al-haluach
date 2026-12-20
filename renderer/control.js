@@ -6,6 +6,7 @@ let config = null;
 let devices = [];
 let capturingFs = false;
 let hasUpdateAvailable = false;
+let isFrozen = false;
 const t = (key) => window.dafT(config?.ui?.language === 'he' ? 'he' : 'en', key);
 
 const els = {
@@ -59,6 +60,8 @@ const els = {
   sharesList: document.getElementById('shares-list'),
   pinnedList: document.getElementById('pinned-list'),
   sysStartup: document.getElementById('sys-startup'),
+  expRestoreSession: document.getElementById('exp-restore-session'),
+  btnCtrlFreeze: document.getElementById('btn-ctrl-freeze'),
   updRepo: document.getElementById('upd-repo'),
   updAuto: document.getElementById('upd-auto'),
   updStatus: document.getElementById('upd-status'),
@@ -167,6 +170,7 @@ function renderConfig() {
   els.expWordEngine.value = config.explorer.wordEngine || 'auto';
   els.expLoPath.value = config.explorer.libreOfficePath || '';
   els.expShowAll.checked = config.explorer.showAllFiles !== false;
+  if (els.expRestoreSession) els.expRestoreSession.checked = config.explorer?.restoreSession !== false;
   els.updRepo.value = config.updater?.repo || 'a025803922-lgtm/daf-al-haluach';
   els.updAuto.checked = config.updater?.autoCheck !== false;
 
@@ -555,12 +559,41 @@ api.onAirMouseEvent(async (ev) => {
   }
 });
 
+function renderFreezeUI(frozen) {
+  isFrozen = Boolean(frozen);
+  if (els.btnCtrlFreeze) {
+    els.btnCtrlFreeze.classList.toggle('ctrl-btn-primary', isFrozen);
+  }
+  if (els.previewMeta) {
+    const base = els.previewMeta.textContent.replace(/\s*·\s*❄.*$/, '');
+    els.previewMeta.textContent = isFrozen ? `${base} · ${t('frozenBadge')}` : base;
+  }
+}
+
+els.btnCtrlFreeze?.addEventListener('click', async () => {
+  if (api.setProjectorFrozen) {
+    const next = await api.setProjectorFrozen(!isFrozen);
+    renderFreezeUI(next);
+  }
+});
+
+if (api.onFreezeState) {
+  api.onFreezeState((frozen) => renderFreezeUI(frozen));
+}
+
+els.expRestoreSession?.addEventListener('change', async () => {
+  config = await api.saveConfig({ explorer: { restoreSession: els.expRestoreSession.checked } });
+});
+
 async function init() {
   config = await api.getConfig();
   const ver = api.getAppVersion ? await api.getAppVersion() : '';
   if (ver && els.appVersion) els.appVersion.textContent = `v${ver}`;
   devices = await api.getAirMouseDevices();
   els.sysStartup.checked = await api.getStartupStatus();
+  if (api.getProjectorFrozen) {
+    renderFreezeUI(await api.getProjectorFrozen());
+  }
   renderConfig();
   refreshWordEngineStatus();
   renderProjectorStatus(await api.getProjectorStatus());
