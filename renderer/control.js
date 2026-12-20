@@ -5,6 +5,7 @@ const api = window.classroomAPI;
 let config = null;
 let devices = [];
 let capturingFs = false;
+let hasUpdateAvailable = false;
 const t = (key) => window.dafT(config?.ui?.language === 'he' ? 'he' : 'en', key);
 
 const els = {
@@ -119,6 +120,9 @@ function applyLanguage() {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
+  if (hasUpdateAvailable && els.btnHeaderUpdate) {
+    els.btnHeaderUpdate.textContent = t('updateBadgeBtn');
+  }
   if (els.btnLangToggle) els.btnLangToggle.textContent = t('langToggle');
   if (els.uiLang) els.uiLang.value = lang;
 }
@@ -425,10 +429,16 @@ function renderUpdateStatus(res) {
     return;
   }
   if (res.updateAvailable) {
-    els.btnHeaderUpdate.classList.remove('hidden');
+    hasUpdateAvailable = true;
+    els.btnHeaderUpdate.textContent = t('updateBadgeBtn');
+    els.btnHeaderUpdate.classList.add('ctrl-btn-primary');
+    els.btnHeaderUpdate.classList.remove('ctrl-btn-lang');
     els.updStatus.textContent = `${t('updateFound')} (${res.shortSha}) — ${res.message || ''}`;
   } else {
-    els.btnHeaderUpdate.classList.add('hidden');
+    hasUpdateAvailable = false;
+    els.btnHeaderUpdate.textContent = t('updatesBtn');
+    els.btnHeaderUpdate.classList.remove('ctrl-btn-primary');
+    els.btnHeaderUpdate.classList.add('ctrl-btn-lang');
     els.updStatus.textContent = `${t('upToDate')} (${res.shortSha})`;
   }
 }
@@ -444,6 +454,7 @@ els.btnHeaderUpdate.addEventListener('click', () => {
   document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
   document.querySelector('[data-tab="folders"]').classList.add('active');
   document.getElementById('tab-folders').classList.add('active');
+  document.getElementById('updates-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 els.btnCheckUpd.addEventListener('click', async () => {
   const repo = els.updRepo.value.trim();

@@ -127,6 +127,7 @@ let airMouseDevices = [];
 let lastCursor = { x: 640, y: 400 };
 let lastPaintAt = 0;
 let lastPreviewAt = 0;
+let lastPreviewBase64 = '';
 let pendingCaptureTimer = null;
 let lastZoomAt = 0;
 let jpegFormatChecked = false;
@@ -543,6 +544,15 @@ function createWhiteboardWindow() {
     if (IS_SMOKE_TEST || level >= 2) {
       console.log(`[WB console:${level}]`, msg);
     }
+    if (level >= 3 && streamer) {
+      streamer._log(`[WB error] ${msg}`);
+    }
+  });
+
+  whiteboardWin.webContents.on('did-fail-load', (_e, code, desc) => {
+    if (streamer) {
+      streamer._log(`Whiteboard failed to load: ${code} ${desc}`);
+    }
   });
 
   whiteboardWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -555,27 +565,46 @@ function createWhiteboardWindow() {
     const sz = image.getSize();
     const expectedW = Number(config.projector.width) || 1280;
     const expectedH = Number(config.projector.height) || 800;
-    if (sz.width !== expectedW || sz.height !== expectedH) return;
+    if (sz.width < 100 || sz.height < 100) return;
+
+    let outImg = image;
+    if (sz.width !== expectedW || sz.height !== expectedH) {
+      outImg = image.resize({ width: expectedW, height: expectedH, quality: 'good' });
+      const rsz = outImg.getSize();
+      if (rsz.width !== expectedW || rsz.height !== expectedH) {
+        outImg = nativeImage.createFromBitmap(image.toBitmap(), {
+          width: sz.width,
+          height: sz.height,
+          scaleFactor: 1.0,
+        }).resize({ width: expectedW, height: expectedH, quality: 'good' });
+      }
+    }
+
     const now = Date.now();
     lastPaintAt = now;
 
     const quality = Math.max(40, Math.min(98, Number(config.projector.jpegQuality) || 85));
-    const jpg = image.toJPEG(quality);
+    const jpg = outImg.toJPEG(quality);
     if (jpg.length < 1000) return;
     if (!jpegFormatChecked && jpg.length > 0) {
       jpegFormatChecked = true;
       lastJpegInfo = checkJpegIsBaseline420(jpg);
       console.log('First captured JPEG info:', JSON.stringify(lastJpegInfo), 'size:', jpg.length);
+      if (streamer) {
+        streamer._log(`Whiteboard ready (${sz.width}x${sz.height} -> ${lastJpegInfo.width}x${lastJpegInfo.height})`);
+      }
     }
 
     if (streamer) {
       streamer.setFrame(jpg);
     }
 
-    if (controlWin && !controlWin.isDestroyed() && controlWin.isVisible() && now - lastPreviewAt >= 120) {
+    if (!lastPreviewBase64 || now - lastPreviewAt >= 120) {
       lastPreviewAt = now;
-      const preview = jpg.toString('base64');
-      controlWin.webContents.send('control:preview-frame', preview);
+      lastPreviewBase64 = jpg.toString('base64');
+      if (controlWin && !controlWin.isDestroyed() && controlWin.isVisible()) {
+        controlWin.webContents.send('control:preview-frame', lastPreviewBase64);
+      }
     }
   };
 
@@ -603,6 +632,13 @@ function createWhiteboardWindow() {
 
   whiteboardWin.webContents.on('did-finish-load', () => {
     whiteboardWin.webContents.focus();
+    for (const delay of [400, 1500]) {
+      setTimeout(() => {
+        if (lastPaintAt === 0 && whiteboardWin && !whiteboardWin.isDestroyed()) {
+          whiteboardWin.webContents.capturePage().then(processImage).catch(() => {});
+        }
+      }, delay);
+    }
   });
 
   whiteboardWin.loadURL('app://local/whiteboard.html');
@@ -630,6 +666,12 @@ function createControlWindow() {
     if (!isQuitting && tray) {
       e.preventDefault();
       controlWin.hide();
+    }
+  });
+
+  controlWin.webContents.on('did-finish-load', () => {
+    if (lastPreviewBase64 && controlWin && !controlWin.isDestroyed()) {
+      controlWin.webContents.send('control:preview-frame', lastPreviewBase64);
     }
   });
 
@@ -1147,6 +1189,21 @@ async function runSmokeTest() {
     console.error('=== SMOKE TEST FAILED ===', err);
     isQuitting = true;
     app.exit(1);
+  }
+}
+
+if (!IS_SMOKE_TEST) {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+  } else {
+    app.on('second-instance', () => {
+      if (controlWin && !controlWin.isDestroyed()) {
+        if (controlWin.isMinimized()) controlWin.restore();
+        controlWin.show();
+        controlWin.focus();
+      }
+    });
   }
 }
 
