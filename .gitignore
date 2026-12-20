@@ -1,0 +1,7 @@
+node_modules/
+*.log
+config.json
+Thumbs.db
+desktop.ini
+.DS_Store
+converted-pdfs/

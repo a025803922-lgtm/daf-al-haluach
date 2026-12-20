@@ -1,0 +1,728 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace AirMouseBridge
+{
+    internal static class Native
+    {
+        public const int WM_INPUT = 0x00FF;
+        public const int WM_DESTROY = 0x0002;
+        public const int WM_HOTKEY = 0x0312;
+
+        public const int WH_KEYBOARD_LL = 13;
+        public const int WH_MOUSE_LL = 14;
+
+        public const int WM_KEYDOWN = 0x0100;
+        public const int WM_KEYUP = 0x0101;
+        public const int WM_SYSKEYDOWN = 0x0104;
+        public const int WM_SYSKEYUP = 0x0105;
+
+        public const uint RID_INPUT = 0x10000003;
+        public const uint RIDI_DEVICENAME = 0x20000007;
+
+        public const uint RIM_TYPEMOUSE = 0;
+        public const uint RIM_TYPEKEYBOARD = 1;
+        public const uint RIM_TYPEHID = 2;
+
+        public const uint RIDEV_INPUTSINK = 0x00000100;
+
+        public const ushort RI_MOUSE_LEFT_BUTTON_DOWN = 0x0001;
+        public const ushort RI_MOUSE_LEFT_BUTTON_UP = 0x0002;
+        public const ushort RI_MOUSE_RIGHT_BUTTON_DOWN = 0x0004;
+        public const ushort RI_MOUSE_RIGHT_BUTTON_UP = 0x0008;
+        public const ushort RI_MOUSE_MIDDLE_BUTTON_DOWN = 0x0010;
+        public const ushort RI_MOUSE_MIDDLE_BUTTON_UP = 0x0020;
+        public const ushort RI_MOUSE_BUTTON_4_DOWN = 0x0040;
+        public const ushort RI_MOUSE_BUTTON_4_UP = 0x0080;
+        public const ushort RI_MOUSE_BUTTON_5_DOWN = 0x0100;
+        public const ushort RI_MOUSE_BUTTON_5_UP = 0x0200;
+        public const ushort RI_MOUSE_WHEEL = 0x0400;
+        public const ushort RI_MOUSE_HWHEEL = 0x0800;
+        public const ushort RI_KEY_BREAK = 0x0001;
+        public const ushort MOUSE_MOVE_ABSOLUTE = 0x01;
+
+        public const int VK_VOLUME_MUTE = 0xAD;
+        public const int VK_VOLUME_DOWN = 0xAE;
+        public const int VK_VOLUME_UP = 0xAF;
+        public const int VK_BROWSER_BACK = 0xA6;
+        public const int VK_BROWSER_HOME = 0xAC;
+        public const uint KEYEVENTF_KEYUP = 0x0002;
+
+        public delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWINPUTDEVICE
+        {
+            public ushort usUsagePage;
+            public ushort usUsage;
+            public uint dwFlags;
+            public IntPtr hwndTarget;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWINPUTDEVICELIST
+        {
+            public IntPtr hDevice;
+            public uint dwType;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWINPUTHEADER
+        {
+            public uint dwType;
+            public uint dwSize;
+            public IntPtr hDevice;
+            public IntPtr wParam;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        public struct RAWMOUSE
+        {
+            [FieldOffset(0)]  public ushort usFlags;
+            [FieldOffset(4)]  public ushort usButtonFlags;
+            [FieldOffset(6)]  public short usButtonData;
+            [FieldOffset(8)]  public uint ulRawButtons;
+            [FieldOffset(12)] public int lLastX;
+            [FieldOffset(16)] public int lLastY;
+            [FieldOffset(20)] public uint ulExtraInformation;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWKEYBOARD
+        {
+            public ushort MakeCode;
+            public ushort Flags;
+            public ushort Reserved;
+            public ushort VKey;
+            public uint Message;
+            public uint ExtraInformation;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint GetRawInputDeviceList([In, Out] RAWINPUTDEVICELIST[] pRawInputDeviceList, ref uint puiNumDevices, uint cbSize);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, StringBuilder pData, ref uint pcbSize);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
+        public static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetTickCount();
+
+        [DllImport("user32.dll")]
+        public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    }
+
+    internal sealed class BridgeForm : Form
+    {
+        private readonly object _outLock = new object();
+        private readonly Dictionary<IntPtr, string> _deviceNames = new Dictionary<IntPtr, string>();
+
+        private string _targetVidPid = "VID_1919&PID_1919";
+        private int _width = 1280;
+        private int _height = 800;
+        private double _sensitivity = 1.35;
+        private volatile bool _isolate = false;
+        private volatile bool _captureAny = false;
+
+        private double _cx = 640;
+        private double _cy = 400;
+        private int _lastEmitX = -1;
+        private int _lastEmitY = -1;
+        private uint _lastMoveEmitTick = 0;
+
+        private long _lastAirMouseTick = 0;
+        private long _lastOtherMouseTick = 0;
+        private long _lastAirMouseKeyTick = 0;
+        private long _lastOtherKeyTick = 0;
+
+        private IntPtr _mouseHook = IntPtr.Zero;
+        private IntPtr _kbdHook = IntPtr.Zero;
+        private Native.LowLevelHookProc _mouseProc;
+        private Native.LowLevelHookProc _kbdProc;
+
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        public BridgeForm()
+        {
+            ShowInTaskbar = false;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            Size = new System.Drawing.Size(1, 1);
+            Location = new System.Drawing.Point(-32000, -32000);
+            Opacity = 0;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            RefreshDeviceList();
+            RegisterInputs();
+            InstallHooks();
+            EmitDevices();
+            EmitJson("{\"type\":\"ready\"}");
+
+            Thread stdinThread = new Thread(ReadStdinLoop);
+            stdinThread.IsBackground = true;
+            stdinThread.Start();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            UninstallHooks();
+            base.OnFormClosed(e);
+        }
+
+        private void RegisterInputs()
+        {
+            Native.RAWINPUTDEVICE[] devices = new Native.RAWINPUTDEVICE[3];
+            // Mouse
+            devices[0].usUsagePage = 0x01;
+            devices[0].usUsage = 0x02;
+            devices[0].dwFlags = Native.RIDEV_INPUTSINK;
+            devices[0].hwndTarget = Handle;
+            // Keyboard
+            devices[1].usUsagePage = 0x01;
+            devices[1].usUsage = 0x06;
+            devices[1].dwFlags = Native.RIDEV_INPUTSINK;
+            devices[1].hwndTarget = Handle;
+            // Consumer control (Media / Volume keys)
+            devices[2].usUsagePage = 0x0C;
+            devices[2].usUsage = 0x01;
+            devices[2].dwFlags = Native.RIDEV_INPUTSINK;
+            devices[2].hwndTarget = Handle;
+
+            Native.RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf(typeof(Native.RAWINPUTDEVICE)));
+        }
+
+        private void InstallHooks()
+        {
+            _mouseProc = MouseHookCallback;
+            _kbdProc = KeyboardHookCallback;
+            IntPtr hMod = Native.GetModuleHandle(null);
+            _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, hMod, 0);
+            _kbdHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _kbdProc, hMod, 0);
+        }
+
+        private void UninstallHooks()
+        {
+            if (_mouseHook != IntPtr.Zero)
+            {
+                Native.UnhookWindowsHookEx(_mouseHook);
+                _mouseHook = IntPtr.Zero;
+            }
+            if (_kbdHook != IntPtr.Zero)
+            {
+                Native.UnhookWindowsHookEx(_kbdHook);
+                _kbdHook = IntPtr.Zero;
+            }
+            ReleaseModifiers();
+        }
+
+        private static void ReleaseModifiers()
+        {
+            try
+            {
+                byte[] vks = new byte[] { 0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C };
+                foreach (byte vk in vks)
+                {
+                    Native.keybd_event(vk, 0, Native.KEYEVENTF_KEYUP, UIntPtr.Zero);
+                }
+            }
+            catch { }
+        }
+
+        private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _isolate)
+            {
+                long now = _clock.ElapsedMilliseconds;
+                long airAge = now - Interlocked.Read(ref _lastAirMouseTick);
+                long otherAge = now - Interlocked.Read(ref _lastOtherMouseTick);
+                if (airAge < 450 && otherAge > 250)
+                {
+                    return (IntPtr)1;
+                }
+            }
+            return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+
+        private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _isolate)
+            {
+                Native.KBDLLHOOKSTRUCT kb = (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.KBDLLHOOKSTRUCT));
+                int vk = (int)kb.vkCode;
+                // Strictly swallow ONLY dedicated media/remote keys so normal PC typing & modifiers (Ctrl/Shift/Alt/Win) are NEVER interrupted.
+                if (vk == Native.VK_VOLUME_UP || vk == Native.VK_VOLUME_DOWN ||
+                    vk == Native.VK_BROWSER_BACK || vk == Native.VK_BROWSER_HOME)
+                {
+                    return (IntPtr)1;
+                }
+            }
+            return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+        }
+
+        private void RefreshDeviceList()
+        {
+            _deviceNames.Clear();
+            uint count = 0;
+            uint size = (uint)Marshal.SizeOf(typeof(Native.RAWINPUTDEVICELIST));
+            Native.GetRawInputDeviceList(null, ref count, size);
+            if (count == 0) return;
+
+            Native.RAWINPUTDEVICELIST[] list = new Native.RAWINPUTDEVICELIST[count];
+            if (Native.GetRawInputDeviceList(list, ref count, size) == uint.MaxValue) return;
+
+            for (int i = 0; i < count; i++)
+            {
+                if (list[i].dwType == Native.RIM_TYPEMOUSE || list[i].dwType == Native.RIM_TYPEKEYBOARD || list[i].dwType == Native.RIM_TYPEHID)
+                {
+                    string name = GetDeviceName(list[i].hDevice);
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        _deviceNames[list[i].hDevice] = name;
+                    }
+                }
+            }
+        }
+
+        private string GetDeviceName(IntPtr hDevice)
+        {
+            if (hDevice == IntPtr.Zero) return "";
+            uint len = 0;
+            Native.GetRawInputDeviceInfo(hDevice, Native.RIDI_DEVICENAME, null, ref len);
+            if (len == 0) return "";
+            StringBuilder sb = new StringBuilder((int)len + 2);
+            Native.GetRawInputDeviceInfo(hDevice, Native.RIDI_DEVICENAME, sb, ref len);
+            return sb.ToString();
+        }
+
+        private string LookupDeviceName(IntPtr hDevice)
+        {
+            string name;
+            if (_deviceNames.TryGetValue(hDevice, out name)) return name;
+            name = GetDeviceName(hDevice);
+            if (!string.IsNullOrEmpty(name)) _deviceNames[hDevice] = name;
+            return name;
+        }
+
+        private static string ExtractVidPid(string deviceName)
+        {
+            if (string.IsNullOrEmpty(deviceName)) return "";
+            Match m = Regex.Match(deviceName, @"VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4}");
+            return m.Success ? m.Value.ToUpperInvariant() : "";
+        }
+
+        private bool IsTargetDevice(string deviceName)
+        {
+            if (string.IsNullOrEmpty(_targetVidPid) || string.IsNullOrEmpty(deviceName)) return false;
+            return deviceName.IndexOf(_targetVidPid, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Native.WM_INPUT)
+            {
+                HandleRawInput(m.LParam);
+            }
+            base.WndProc(ref m);
+        }
+
+        private void HandleRawInput(IntPtr hRawInput)
+        {
+            uint size = 0;
+            uint headerSize = (uint)Marshal.SizeOf(typeof(Native.RAWINPUTHEADER));
+            Native.GetRawInputData(hRawInput, Native.RID_INPUT, IntPtr.Zero, ref size, headerSize);
+            if (size == 0 || size > 4096) return;
+
+            IntPtr buffer = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (Native.GetRawInputData(hRawInput, Native.RID_INPUT, buffer, ref size, headerSize) != size) return;
+                Native.RAWINPUTHEADER header = (Native.RAWINPUTHEADER)Marshal.PtrToStructure(buffer, typeof(Native.RAWINPUTHEADER));
+                string devName = LookupDeviceName(header.hDevice);
+                string vidPid = ExtractVidPid(devName);
+                bool isTarget = IsTargetDevice(devName);
+                long now = _clock.ElapsedMilliseconds;
+
+                int dataOffset = (int)headerSize;
+
+                if (header.dwType == Native.RIM_TYPEMOUSE)
+                {
+                    // RAWMOUSE starts right after RAWINPUTHEADER (offset 24 on x64, 16 on x86)
+                    Native.RAWMOUSE mouse = (Native.RAWMOUSE)Marshal.PtrToStructure(IntPtr.Add(buffer, dataOffset), typeof(Native.RAWMOUSE));
+                    if (isTarget)
+                    {
+                        Interlocked.Exchange(ref _lastAirMouseTick, now);
+                        ProcessAirMouse(mouse, vidPid);
+                    }
+                    else if (!string.IsNullOrEmpty(devName))
+                    {
+                        Interlocked.Exchange(ref _lastOtherMouseTick, now);
+                        if (_captureAny && (mouse.usButtonFlags & Native.RI_MOUSE_LEFT_BUTTON_DOWN) != 0 && !string.IsNullOrEmpty(vidPid))
+                        {
+                            EmitJson("{\"type\":\"device_detected\",\"kind\":\"mouse\",\"vidPid\":\"" + JsonEsc(vidPid) + "\"}");
+                        }
+                    }
+                }
+                else if (header.dwType == Native.RIM_TYPEKEYBOARD)
+                {
+                    Native.RAWKEYBOARD kbd = (Native.RAWKEYBOARD)Marshal.PtrToStructure(IntPtr.Add(buffer, dataOffset), typeof(Native.RAWKEYBOARD));
+                    bool isDown = (kbd.Flags & Native.RI_KEY_BREAK) == 0;
+                    int vk = kbd.VKey;
+                    if (vk == 255) return;
+
+                    if (isTarget)
+                    {
+                        Interlocked.Exchange(ref _lastAirMouseKeyTick, now);
+                        EmitJson(string.Format(
+                            "{{\"type\":\"key\",\"vkey\":{0},\"down\":{1},\"fromAirMouse\":true,\"vidPid\":\"{2}\"}}",
+                            vk, isDown ? "true" : "false", JsonEsc(vidPid)));
+                    }
+                    else
+                    {
+                        Interlocked.Exchange(ref _lastOtherKeyTick, now);
+                        if (_captureAny && isDown && !string.IsNullOrEmpty(vidPid))
+                        {
+                            EmitJson(string.Format(
+                                "{{\"type\":\"key\",\"vkey\":{0},\"down\":true,\"fromAirMouse\":false,\"vidPid\":\"{1}\"}}",
+                                vk, JsonEsc(vidPid)));
+                        }
+                        else if (vk == Native.VK_VOLUME_UP || vk == Native.VK_VOLUME_DOWN)
+                        {
+                            // Also emit volume keys even if driver maps them through generic keyboard
+                            EmitJson(string.Format(
+                                "{{\"type\":\"key\",\"vkey\":{0},\"down\":{1},\"fromAirMouse\":false,\"vidPid\":\"{2}\"}}",
+                                vk, isDown ? "true" : "false", JsonEsc(vidPid)));
+                        }
+                    }
+                }
+                else if (header.dwType == Native.RIM_TYPEHID)
+                {
+                    // Consumer control HID report: byte offsets after header: dwSizeHid (4), dwCount (4), bRawData...
+                    if (size >= (uint)(dataOffset + 9) && (isTarget || _captureAny))
+                    {
+                        uint dwSizeHid = (uint)Marshal.ReadInt32(buffer, dataOffset);
+                        uint dwCount = (uint)Marshal.ReadInt32(buffer, dataOffset + 4);
+                        if (dwSizeHid >= 1 && dwCount >= 1 && (uint)(dataOffset + 8 + dwSizeHid) <= size)
+                        {
+                            byte[] raw = new byte[Math.Min(dwSizeHid, 8)];
+                            Marshal.Copy(IntPtr.Add(buffer, dataOffset + 8), raw, 0, raw.Length);
+                            bool anyNonZero = false;
+                            for (int ri = (raw.Length >= 2 ? 1 : 0); ri < raw.Length; ri++)
+                            {
+                                if (raw[ri] != 0) { anyNonZero = true; break; }
+                            }
+                            ushort usage = 0;
+                            if (raw.Length >= 3)
+                                usage = (ushort)(raw[1] | (raw[2] << 8));
+                            else if (raw.Length == 2)
+                                usage = (ushort)(raw[0] | (raw[1] << 8));
+                            else if (raw.Length == 1)
+                                usage = raw[0];
+
+                            if (anyNonZero && (usage == 0xE9 || usage == 0xEA || usage == 0xE2 || usage == 0x9C || usage == 0x9D || usage == 0x223 || usage == 0x224 || usage == 0xB5 || usage == 0xB6 || isTarget))
+                            {
+                                StringBuilder hex = new StringBuilder(raw.Length * 2);
+                                foreach (byte b in raw) hex.Append(b.ToString("X2"));
+                                string cname = ConsumerName(usage);
+                                EmitJson(string.Format(
+                                    "{{\"type\":\"consumer\",\"usage\":{0},\"name\":\"{1}\",\"rawHex\":\"{2}\",\"fromAirMouse\":{3},\"vidPid\":\"{4}\"}}",
+                                    usage, cname, hex.ToString(), isTarget ? "true" : "false", JsonEsc(vidPid)));
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        private static string ConsumerName(ushort usage)
+        {
+            switch (usage)
+            {
+                case 0xE9: return "VolumeUp";
+                case 0xEA: return "VolumeDown";
+                case 0xE2: return "Mute";
+                case 0x9C: return "ChannelUp";
+                case 0x9D: return "ChannelDown";
+                case 0x223: return "Home";
+                case 0x224: return "Back";
+                case 0xB5: return "NextTrack";
+                case 0xB6: return "PrevTrack";
+                default: return "Usage_" + usage.ToString("X");
+            }
+        }
+
+        private void ProcessAirMouse(Native.RAWMOUSE mouse, string vidPid)
+        {
+            bool moved = false;
+            if ((mouse.usFlags & Native.MOUSE_MOVE_ABSOLUTE) == 0)
+            {
+                if (mouse.lLastX != 0 || mouse.lLastY != 0)
+                {
+                    _cx += mouse.lLastX * _sensitivity;
+                    _cy += mouse.lLastY * _sensitivity;
+                    if (_cx < 0) _cx = 0;
+                    if (_cy < 0) _cy = 0;
+                    if (_cx > _width - 1) _cx = _width - 1;
+                    if (_cy > _height - 1) _cy = _height - 1;
+                    moved = true;
+                }
+            }
+
+            int ix = (int)Math.Round(_cx);
+            int iy = (int)Math.Round(_cy);
+            uint tick = Native.GetTickCount();
+
+            if (moved && (ix != _lastEmitX || iy != _lastEmitY) && (tick - _lastMoveEmitTick >= 14))
+            {
+                _lastEmitX = ix;
+                _lastEmitY = iy;
+                _lastMoveEmitTick = tick;
+                EmitJson(string.Format("{{\"type\":\"move\",\"x\":{0},\"y\":{1}}}", ix, iy));
+            }
+
+            ushort bf = mouse.usButtonFlags;
+            if ((bf & Native.RI_MOUSE_LEFT_BUTTON_DOWN) != 0) EmitButton("left", true, ix, iy);
+            if ((bf & Native.RI_MOUSE_LEFT_BUTTON_UP) != 0) EmitButton("left", false, ix, iy);
+            if ((bf & Native.RI_MOUSE_RIGHT_BUTTON_DOWN) != 0) EmitButton("right", true, ix, iy);
+            if ((bf & Native.RI_MOUSE_RIGHT_BUTTON_UP) != 0) EmitButton("right", false, ix, iy);
+            if ((bf & Native.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0) EmitButton("middle", true, ix, iy);
+            if ((bf & Native.RI_MOUSE_MIDDLE_BUTTON_UP) != 0) EmitButton("middle", false, ix, iy);
+            if ((bf & Native.RI_MOUSE_BUTTON_4_DOWN) != 0) EmitButton("x1", true, ix, iy);
+            if ((bf & Native.RI_MOUSE_BUTTON_4_UP) != 0) EmitButton("x1", false, ix, iy);
+            if ((bf & Native.RI_MOUSE_BUTTON_5_DOWN) != 0) EmitButton("x2", true, ix, iy);
+            if ((bf & Native.RI_MOUSE_BUTTON_5_UP) != 0) EmitButton("x2", false, ix, iy);
+            if ((bf & Native.RI_MOUSE_WHEEL) != 0)
+            {
+                int delta = mouse.usButtonData;
+                EmitJson(string.Format("{{\"type\":\"wheel\",\"delta\":{0},\"x\":{1},\"y\":{2}}}", delta, ix, iy));
+            }
+            if ((bf & Native.RI_MOUSE_HWHEEL) != 0)
+            {
+                int hdelta = mouse.usButtonData;
+                EmitJson(string.Format("{{\"type\":\"hwheel\",\"delta\":{0},\"x\":{1},\"y\":{2}}}", hdelta, ix, iy));
+            }
+        }
+
+        private void EmitButton(string button, bool down, int x, int y)
+        {
+            EmitJson(string.Format("{{\"type\":\"button\",\"button\":\"{0}\",\"down\":{1},\"x\":{2},\"y\":{3}}}",
+                button, down ? "true" : "false", x, y));
+        }
+
+        private void EmitDevices()
+        {
+            RefreshDeviceList();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"type\":\"devices\",\"devices\":[");
+            bool first = true;
+            uint count = 0;
+            uint size = (uint)Marshal.SizeOf(typeof(Native.RAWINPUTDEVICELIST));
+            Native.GetRawInputDeviceList(null, ref count, size);
+            if (count > 0)
+            {
+                Native.RAWINPUTDEVICELIST[] list = new Native.RAWINPUTDEVICELIST[count];
+                if (Native.GetRawInputDeviceList(list, ref count, size) != uint.MaxValue)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        string kind = list[i].dwType == Native.RIM_TYPEMOUSE ? "mouse"
+                            : list[i].dwType == Native.RIM_TYPEKEYBOARD ? "keyboard" : "hid";
+                        if (kind == "hid") continue;
+                        string name = GetDeviceName(list[i].hDevice);
+                        string vp = ExtractVidPid(name);
+                        if (string.IsNullOrEmpty(vp)) continue;
+                        string key = kind + ":" + vp;
+                        if (seen.Contains(key)) continue;
+                        seen.Add(key);
+                        if (!first) sb.Append(",");
+                        first = false;
+                        sb.Append("{\"kind\":\"").Append(kind).Append("\",\"vidPid\":\"").Append(JsonEsc(vp))
+                          .Append("\",\"path\":\"").Append(JsonEsc(name)).Append("\"}");
+                    }
+                }
+            }
+            sb.Append("]}");
+            EmitJson(sb.ToString());
+        }
+
+        private void ReadStdinLoop()
+        {
+            try
+            {
+                string line;
+                while ((line = Console.In.ReadLine()) != null)
+                {
+                    line = line.Trim();
+                    if (line.Length == 0) continue;
+                    ProcessCommand(line);
+                }
+            }
+            catch { }
+            // Stdin closed (parent Electron exited) -> unhook and exit immediately
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    UninstallHooks();
+                    Application.Exit();
+                }));
+            }
+            catch
+            {
+                UninstallHooks();
+                Environment.Exit(0);
+            }
+        }
+
+        private void ProcessCommand(string json)
+        {
+            if (json.Contains("\"listDevices\""))
+            {
+                try { BeginInvoke(new Action(EmitDevices)); } catch { }
+                return;
+            }
+            if (json.Contains("\"quit\""))
+            {
+                try { BeginInvoke(new Action(() => { UninstallHooks(); Application.Exit(); })); } catch { }
+                return;
+            }
+            if (json.Contains("\"setPos\""))
+            {
+                double x, y;
+                if (TryGetNumber(json, "x", out x)) _cx = Math.Max(0, Math.Min(_width - 1, x));
+                if (TryGetNumber(json, "y", out y)) _cy = Math.Max(0, Math.Min(_height - 1, y));
+                return;
+            }
+            if (json.Contains("\"config\""))
+            {
+                string vp;
+                if (TryGetString(json, "vidPid", out vp)) _targetVidPid = vp.ToUpperInvariant();
+                double w, h, sens;
+                if (TryGetNumber(json, "width", out w) && w >= 320) _width = (int)w;
+                if (TryGetNumber(json, "height", out h) && h >= 240) _height = (int)h;
+                if (TryGetNumber(json, "sensitivity", out sens) && sens >= 0.2 && sens <= 6.0) _sensitivity = sens;
+                bool iso, cap;
+                if (TryGetBool(json, "isolate", out iso)) _isolate = iso;
+                if (TryGetBool(json, "captureAny", out cap)) _captureAny = cap;
+                _cx = Math.Max(0, Math.Min(_width - 1, _cx));
+                _cy = Math.Max(0, Math.Min(_height - 1, _cy));
+                EmitJson(string.Format(
+                    "{{\"type\":\"config_ack\",\"vidPid\":\"{0}\",\"isolate\":{1},\"sensitivity\":{2}}}",
+                    JsonEsc(_targetVidPid), _isolate ? "true" : "false", _sensitivity.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            }
+        }
+
+        private static bool TryGetString(string json, string key, out string val)
+        {
+            val = "";
+            Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+            if (!m.Success) return false;
+            val = m.Groups[1].Value;
+            return true;
+        }
+
+        private static bool TryGetNumber(string json, string key, out double val)
+        {
+            val = 0;
+            Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)");
+            if (!m.Success) return false;
+            return double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out val);
+        }
+
+        private static bool TryGetBool(string json, string key, out bool val)
+        {
+            val = false;
+            Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*(true|false)");
+            if (!m.Success) return false;
+            val = m.Groups[1].Value == "true";
+            return true;
+        }
+
+        private static string JsonEsc(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        }
+
+        private void EmitJson(string json)
+        {
+            lock (_outLock)
+            {
+                try
+                {
+                    Console.Out.WriteLine(json);
+                    Console.Out.Flush();
+                }
+                catch { }
+            }
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.Run(new BridgeForm());
+        }
+    }
+}

@@ -1,0 +1,320 @@
+'use strict';
+
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
+
+const WORD_EXTS = new Set(['.docx', '.doc', '.rtf', '.odt']);
+const LIBREOFFICE_PATHS = [
+  'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+  'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+];
+
+const inFlight = new Map();
+
+function isWordFile(filePath) {
+  if (!filePath || typeof filePath !== 'string') return false;
+  return WORD_EXTS.has(path.extname(filePath).toLowerCase());
+}
+
+function findLibreOffice(customPath) {
+  if (customPath && typeof customPath === 'string' && fs.existsSync(customPath.trim())) {
+    return customPath.trim();
+  }
+  for (const p of LIBREOFFICE_PATHS) {
+    if (fs.existsSync(p)) return p;
+  }
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const candidate = path.join(dir, 'soffice.exe');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function detectEngines(customLibreOfficePath = '') {
+  return new Promise((resolve) => {
+    const libreofficePath = findLibreOffice(customLibreOfficePath);
+    const hasLibreOffice = Boolean(libreofficePath);
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', "$null -ne ([Type]::GetTypeFromProgID('Word.Application'))"],
+      { timeout: 6000, windowsHide: true },
+      (err, stdout) => {
+        const hasWord = !err && String(stdout || '').trim().toLowerCase() === 'true';
+        resolve({ libreofficePath: libreofficePath || '', hasLibreOffice, hasWord });
+      }
+    );
+  });
+}
+
+function getEngineOrder(preferredEngine = 'auto') {
+  if (preferredEngine === 'libreoffice') return ['libreoffice'];
+  if (preferredEngine === 'word') return ['word'];
+  if (preferredEngine === 'builtin') return ['builtin'];
+  // Default 'auto': LibreOffice FIRST (avoids crashing Word installs), then Word COM, then built-in HTML fallback
+  return ['libreoffice', 'word', 'builtin'];
+}
+
+function convertWithWordCom(srcPath, dstPath) {
+  return new Promise((resolve, reject) => {
+    const psScript = `
+$ErrorActionPreference = 'Stop'
+$word = $null
+$doc = $null
+$ok = $false
+try {
+  $src = [string]$env:CP_SRC
+  $dst = [string]$env:CP_DST
+  $word = New-Object -ComObject Word.Application
+  $word.Visible = $false
+  $word.DisplayAlerts = 0
+  $doc = $word.Documents.Open($src, $false, $true, $false)
+  $doc.ExportAsFixedFormat($dst, 17)
+  if ((Test-Path $dst) -and (Get-Item $dst).Length -gt 0) { $ok = $true }
+} catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
+} finally {
+  if ($doc) { try { $doc.Close($false) } catch {} }
+  if ($word) { try { $word.Quit($false) } catch {} }
+}
+if ($ok) { exit 0 } else { exit 1 }
+`;
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      {
+        env: { ...process.env, CP_SRC: srcPath, CP_DST: dstPath },
+        timeout: 45000,
+        windowsHide: true,
+      },
+      (err, _stdout, stderr) => {
+        if (err && !(fs.existsSync(dstPath) && fs.statSync(dstPath).size > 0)) {
+          reject(new Error(`Word COM failed: ${(stderr || err.message || '').trim()}`));
+          return;
+        }
+        resolve('word');
+      }
+    );
+  });
+}
+
+function convertWithLibreOffice(sofficePath, srcPath, outDir, expectedPdf, profileDir) {
+  return new Promise((resolve, reject) => {
+    const args = [];
+    if (profileDir) {
+      const fileUrl = 'file:///' + profileDir.replace(/\\/g, '/').replace(/^\/+/, '');
+      args.push(`-env:UserInstallation=${fileUrl}`);
+    }
+    args.push('--headless', '--convert-to', 'pdf', '--outdir', outDir, srcPath);
+    execFile(
+      sofficePath,
+      args,
+      { timeout: 45000, windowsHide: true },
+      (err, _stdout, stderr) => {
+        if (err) {
+          reject(new Error(`LibreOffice failed: ${(stderr || err.message || '').trim()}`));
+          return;
+        }
+        if (!fs.existsSync(expectedPdf)) {
+          reject(new Error('LibreOffice did not produce a PDF file'));
+          return;
+        }
+        resolve('libreoffice');
+      }
+    );
+  });
+}
+
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function extractDocxXml(srcPath) {
+  return new Promise((resolve, reject) => {
+    const psScript = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead($env:CP_SRC)
+try {
+  $entry = $zip.GetEntry('word/document.xml')
+  if (-not $entry) { throw 'No word/document.xml found' }
+  $sr = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::UTF8)
+  try { [Console]::Out.Write($sr.ReadToEnd()) } finally { $sr.Dispose() }
+} finally {
+  $zip.Dispose()
+}
+`;
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      {
+        env: { ...process.env, CP_SRC: srcPath },
+        timeout: 15000,
+        maxBuffer: 20 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (err, stdout) => {
+        if (err) reject(err);
+        else resolve(stdout);
+      }
+    );
+  });
+}
+
+function docxXmlToHtml(xml, title) {
+  const paras = xml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
+  const parts = [];
+  for (const p of paras) {
+    const isRtl = /<w:bidi\b/.test(p);
+    const isHeading = /<w:pStyle[^>]*w:val="Heading/i.test(p) || /<w:pStyle[^>]*w:val="Title/i.test(p);
+    const texts = [];
+    const tRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g;
+    let m;
+    while ((m = tRegex.exec(p)) !== null) {
+      if (m[0] === '<w:tab/>') texts.push('&emsp;');
+      else if (m[0] === '<w:br/>') texts.push('<br/>');
+      else texts.push(m[1]);
+    }
+    const line = texts.join('').trim();
+    if (!line) {
+      parts.push('<div class="spacer"></div>');
+      continue;
+    }
+    const dirAttr = isRtl ? ' dir="rtl"' : ' dir="auto"';
+    if (isHeading) parts.push(`<h2${dirAttr}>${line}</h2>`);
+    else parts.push(`<p${dirAttr}>${line}</p>`);
+  }
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>${escapeHtml(title)}</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #111827; padding: 36px 44px; line-height: 1.55; font-size: 13pt; }
+  h2 { color: #0f172a; margin: 16px 0 8px; }
+  p { margin: 0 0 8px; }
+  .spacer { height: 8px; }
+</style>
+</head>
+<body>${parts.join('\n')}</body>
+</html>`;
+}
+
+async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredEngine = 'auto', customLibreOfficePath = '') {
+  if (!filePath || typeof filePath !== 'string') {
+    throw new Error('Invalid Word document path');
+  }
+  const st = await fsp.stat(filePath);
+  const ext = path.extname(filePath).toLowerCase();
+  const hash = crypto
+    .createHash('sha1')
+    .update(`${filePath}|${st.mtimeMs}|${st.size}|${preferredEngine || 'auto'}`)
+    .digest('hex');
+
+  await fsp.mkdir(cacheDir, { recursive: true });
+  const finalPdfPath = path.join(cacheDir, `${hash}.pdf`);
+
+  try {
+    const existing = await fsp.stat(finalPdfPath);
+    if (existing.size > 0) {
+      return { pdfPath: finalPdfPath, cached: true, engine: 'cache' };
+    }
+  } catch {}
+
+  if (inFlight.has(hash)) {
+    return inFlight.get(hash);
+  }
+
+  const job = (async () => {
+    // Copy to ASCII temp filename inside cacheDir to avoid locking network files or Unicode COM path issues
+    const srcTemp = path.join(cacheDir, `src_${hash}${ext}`);
+    const outTemp = path.join(cacheDir, `out_${hash}.pdf`);
+    const loExpected = path.join(cacheDir, `src_${hash}.pdf`);
+    const loProfileDir = path.join(cacheDir, `lo_prof_${hash}`);
+
+    try {
+      await fsp.copyFile(filePath, srcTemp);
+
+      let engine = null;
+      const errors = [];
+      const order = getEngineOrder(preferredEngine);
+
+      for (const candidate of order) {
+        if (engine) break;
+        if (candidate === 'libreoffice') {
+          const soffice = findLibreOffice(customLibreOfficePath);
+          if (!soffice) {
+            errors.push('LibreOffice not installed');
+            continue;
+          }
+          try {
+            await fsp.mkdir(loProfileDir, { recursive: true });
+            engine = await convertWithLibreOffice(soffice, srcTemp, cacheDir, loExpected, loProfileDir);
+            await fsp.rename(loExpected, outTemp);
+          } catch (err) {
+            errors.push(err.message);
+          }
+        } else if (candidate === 'word') {
+          try {
+            engine = await convertWithWordCom(srcTemp, outTemp);
+          } catch (err) {
+            errors.push(err.message);
+          }
+        } else if (candidate === 'builtin') {
+          if (ext === '.docx' && typeof printHtmlToPdfFn === 'function') {
+            try {
+              const xml = await extractDocxXml(srcTemp);
+              const html = docxXmlToHtml(xml, path.basename(filePath));
+              const pdfBuf = await printHtmlToPdfFn(html);
+              await fsp.writeFile(outTemp, pdfBuf);
+              engine = 'builtin-html';
+            } catch (err) {
+              errors.push(`Built-in fallback failed: ${err.message}`);
+            }
+          } else if (ext !== '.docx') {
+            errors.push(`Built-in converter only supports .docx (got ${ext})`);
+          }
+        }
+      }
+
+      if (!engine) {
+        throw new Error(`Could not convert Word document. ${errors.join(' | ')}`);
+      }
+
+      const outStat = await fsp.stat(outTemp);
+      if (outStat.size <= 0) {
+        throw new Error('Converted PDF is empty');
+      }
+
+      await fsp.rename(outTemp, finalPdfPath);
+      return { pdfPath: finalPdfPath, cached: false, engine };
+    } finally {
+      try { await fsp.unlink(srcTemp); } catch {}
+      try { if (fs.existsSync(outTemp)) await fsp.unlink(outTemp); } catch {}
+      try { if (fs.existsSync(loExpected)) await fsp.unlink(loExpected); } catch {}
+      try { if (fs.existsSync(loProfileDir)) await fsp.rm(loProfileDir, { recursive: true, force: true }); } catch {}
+    }
+  })();
+
+  inFlight.set(hash, job);
+  try {
+    return await job;
+  } finally {
+    inFlight.delete(hash);
+  }
+}
+
+module.exports = {
+  WORD_EXTS,
+  isWordFile,
+  findLibreOffice,
+  detectEngines,
+  getEngineOrder,
+  convertWordToPdf,
+};

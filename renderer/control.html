@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>דף על הלוח — Gemara Projector</title>
+  <link rel="stylesheet" href="control.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <img src="app://local/assets/icon.png" class="brand-logo" alt="דף" />
+      <div class="brand-dot" id="header-dot"></div>
+      <div>
+        <div class="brand-title" data-i18n="brandTitle">דף על הלוח — Daf Al HaLuach</div>
+        <div class="brand-sub" id="header-status">Initializing...</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button id="btn-header-update" class="ctrl-btn ctrl-btn-lang hidden" data-i18n="updateBadgeBtn">Update Available</button>
+      <button id="btn-lang-toggle" class="ctrl-btn ctrl-btn-lang">עברית</button>
+      <button id="btn-toggle-iso" class="ctrl-btn ctrl-btn-accent" title="Shortcut: Ctrl+Shift+M">
+        <span data-i18n="isoLabel">AirMouse Isolation</span>: <strong id="iso-state">ON</strong>
+      </button>
+      <button id="btn-reconnect" class="ctrl-btn ctrl-btn-primary" data-i18n="reconnectBtn">Reconnect Projector</button>
+      <button id="btn-exit" class="ctrl-btn ctrl-btn-danger" data-i18n="exitBtn">Exit</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- Left: Live Whiteboard Preview -->
+    <section class="preview-pane">
+      <div class="pane-title">
+        <span data-i18n="livePreview">Live Whiteboard Output</span>
+        <span class="badge" id="preview-meta">1280×800 · 0 FPS</span>
+      </div>
+      <div class="preview-frame-wrap">
+        <img id="preview-img" class="preview-img" alt="Whiteboard Preview" draggable="false" />
+        <div id="preview-placeholder" class="preview-placeholder" data-i18n="waitingPreview">Waiting for whiteboard frame...</div>
+      </div>
+      <div class="preview-toolbar">
+        <button class="ctrl-btn" data-wb="home">⌂ <span data-i18n="home">Home</span></button>
+        <button class="ctrl-btn" data-wb="back">← <span data-i18n="back">Back</span></button>
+        <button class="ctrl-btn" data-wb="zoom-out">− <span data-i18n="zoomOut">Zoom Out</span></button>
+        <button class="ctrl-btn" data-wb="zoom-in">+ <span data-i18n="zoomIn">Zoom In</span></button>
+        <button class="ctrl-btn" data-wb="prev-page">‹ <span data-i18n="prevPage">Prev</span></button>
+        <button class="ctrl-btn" data-wb="next-page"><span data-i18n="nextPage">Next</span> ›</button>
+        <button class="ctrl-btn" data-wb="toggle-fullscreen">⛶ <span data-i18n="fullscreen">Full</span></button>
+      </div>
+      <div class="hint-line" data-i18n="previewHint">Tip: You can click & scroll directly inside the preview above with your PC mouse.</div>
+    </section>
+
+    <!-- Right: Tabbed Settings -->
+    <section class="settings-pane">
+      <nav class="tabs">
+        <button class="tab active" data-tab="projector" data-i18n="tabProjector">Projector</button>
+        <button class="tab" data-tab="airmouse" data-i18n="tabAirMouse">AirMouse</button>
+        <button class="tab" data-tab="folders" data-i18n="tabFolders">Folders & Network</button>
+      </nav>
+
+      <!-- Tab: Projector -->
+      <div class="tab-panel active" id="tab-projector">
+        <div class="field-row">
+          <label data-i18n="projIpLabel">Sony Projector IP Address</label>
+          <input id="proj-host" type="text" placeholder="10.0.0.211" />
+        </div>
+        <div class="field-grid-2">
+          <div class="field-row">
+            <label data-i18n="projResLabel">Resolution</label>
+            <select id="proj-res">
+              <option value="1280x800">1280 × 800 (WXGA — VPL-EW575)</option>
+              <option value="1024x768">1024 × 768 (XGA — VPL-EX series)</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label><span data-i18n="projQualityLabel">JPEG Quality</span>: <span id="proj-q-val">85</span></label>
+            <input id="proj-quality" type="range" min="50" max="95" step="5" value="85" />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input id="proj-autoconnect" type="checkbox" checked />
+          <span data-i18n="projAutoConnect">Keep connected automatically (permanent auto-reconnect)</span>
+        </label>
+        <div class="btn-row">
+          <button id="btn-save-proj" class="ctrl-btn ctrl-btn-primary" data-i18n="saveApply">Save & Apply</button>
+          <button id="btn-stop-proj" class="ctrl-btn" data-i18n="pauseStream">Pause Stream</button>
+          <button id="btn-start-proj" class="ctrl-btn" data-i18n="resumeStream">Resume Stream</button>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box"><div class="stat-label" data-i18n="framesSent">Frames Sent</div><div class="stat-val" id="st-frames">0</div></div>
+          <div class="stat-box"><div class="stat-label" data-i18n="requests">Requests</div><div class="stat-val" id="st-reqs">0</div></div>
+          <div class="stat-box"><div class="stat-label" data-i18n="reconnects">Reconnects</div><div class="stat-val" id="st-recon">0</div></div>
+          <div class="stat-box"><div class="stat-label" data-i18n="fps">FPS</div><div class="stat-val" id="st-fps">0</div></div>
+        </div>
+
+        <div class="log-box" id="proj-logs"></div>
+      </div>
+
+      <!-- Tab: AirMouse -->
+      <div class="tab-panel" id="tab-airmouse">
+        <label class="checkbox-row highlight">
+          <input id="am-isolate" type="checkbox" checked />
+          <div>
+            <strong data-i18n="amIsolateTitle">Isolate AirMouse to Whiteboard Only</strong>
+            <div class="small-muted" data-i18n="amIsolateSub">PC desktop mouse & keyboard stay completely unaffected. Press Ctrl+Shift+M anytime to toggle.</div>
+          </div>
+        </label>
+
+        <div class="field-row">
+          <label data-i18n="amDeviceLabel">Bound AirMouse Device (VID/PID)</label>
+          <div class="inline-group">
+            <select id="am-device"></select>
+            <button id="btn-refresh-dev" class="ctrl-btn" data-i18n="refresh">Refresh</button>
+          </div>
+        </div>
+
+        <div class="field-grid-2">
+          <div class="field-row">
+            <label><span data-i18n="amSensLabel">Pointer Sensitivity</span>: <span id="am-sens-val">1.35</span></label>
+            <input id="am-sens" type="range" min="0.6" max="3.0" step="0.05" value="1.35" />
+          </div>
+          <div class="field-row">
+            <label><span data-i18n="amZoomLabel">Zoom per Press</span>: <span id="am-zoom-val">15%</span></label>
+            <input id="am-zoom" type="range" min="5" max="100" step="5" value="15" />
+          </div>
+        </div>
+
+        <div class="field-grid-2">
+          <div class="field-row">
+            <label><span data-i18n="amScrollLabel">Scroll per Press</span>: <span id="am-scroll-val">260 px</span></label>
+            <input id="am-scroll" type="range" min="80" max="600" step="20" value="260" />
+          </div>
+          <div class="field-row">
+            <label><span data-i18n="amPanLabel">Pan Left/Right per Press</span>: <span id="am-pan-val">260 px</span></label>
+            <input id="am-pan" type="range" min="80" max="600" step="20" value="260" />
+          </div>
+        </div>
+
+        <div class="field-grid-2">
+          <div class="field-row">
+            <label data-i18n="amDpadLabel">D-Pad Left / Right Buttons</label>
+            <select id="am-dpad">
+              <option value="smart" data-i18n="amDpadSmart">Smart (Pan when zoomed, Pages otherwise)</option>
+              <option value="pan" data-i18n="amDpadPan">Always Pan Left / Right (Rashi ↔ Tosafot)</option>
+              <option value="page" data-i18n="amDpadPage">Always Prev / Next Page</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label data-i18n="amExtraLabel">AirMouse Home / Back Button</label>
+            <select id="am-extra">
+              <option value="back" data-i18n="amExtraBack">Go Back (Recommended)</option>
+              <option value="fullscreen" data-i18n="amExtraFs">Toggle Fullscreen</option>
+              <option value="home" data-i18n="amExtraHome">Go Home</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="am-swap-lr" type="checkbox" />
+          <span data-i18n="amSwapLr">Swap Left / Right buttons</span>
+        </label>
+
+        <div class="field-grid-2">
+          <div class="field-row">
+            <label data-i18n="amRcExpLabel">Right-Click in Explorer</label>
+            <select id="am-rc-exp">
+              <option value="back" data-i18n="amBackOpt">Go Back / Parent Folder</option>
+              <option value="menu" data-i18n="amMenuOpt">Open Big Quick Menu</option>
+              <option value="fullscreen" data-i18n="amExtraFs">Toggle Fullscreen</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label data-i18n="amRcPdfLabel">Right-Click in PDF / Image</label>
+            <select id="am-rc-pdf">
+              <option value="menu" data-i18n="amMenuOpt">Open Big Quick Menu</option>
+              <option value="back" data-i18n="amCloseBackOpt">Close Back to Files</option>
+              <option value="fullscreen" data-i18n="amExtraFs">Toggle Fullscreen</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="capture-card">
+          <div class="capture-head">
+            <strong data-i18n="amTesterTitle">AirMouse Button Tester & Fullscreen Key Capture</strong>
+            <span class="badge" id="am-fs-badge">Fullscreen Key: F11 (VK 122)</span>
+          </div>
+          <div class="small-muted" data-i18n="amTesterSub">Click below and press any button on your AirMouse to see its code or assign it to toggle Pure Fullscreen Mode.</div>
+          <div class="btn-row">
+            <button id="btn-capture-fs" class="ctrl-btn ctrl-btn-accent" data-i18n="captureFsBtn">Capture Fullscreen Button</button>
+            <button id="btn-save-am" class="ctrl-btn ctrl-btn-primary" data-i18n="saveAmBtn">Save AirMouse Settings</button>
+          </div>
+          <div id="am-event-log" class="log-box small-log">Waiting for AirMouse button events...</div>
+        </div>
+      </div>
+
+      <!-- Tab: Folders & Network -->
+      <div class="tab-panel" id="tab-folders">
+        <div class="field-grid-2">
+          <div class="field-row">
+            <label data-i18n="langLabel">Interface Language</label>
+            <select id="ui-lang">
+              <option value="en">English</option>
+              <option value="he">עברית (Hebrew)</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label data-i18n="themeLabel">Whiteboard Theme</label>
+            <select id="exp-theme">
+              <option value="dark" data-i18n="themeDark">Classroom Dark (High Contrast)</option>
+              <option value="light" data-i18n="themeLight">Whiteboard Light</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-grid-2">
+          <div class="field-row">
+            <label data-i18n="tileSizeLabel">Icon Tile Size</label>
+            <select id="exp-tile">
+              <option value="large" data-i18n="large">Large Icons</option>
+              <option value="xl" data-i18n="xl">Extra Large (XL)</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label data-i18n="wordEngineLabel">Word → PDF Converter</label>
+            <select id="exp-word-engine">
+              <option value="auto" data-i18n="wordEngineAuto">Auto (LibreOffice first, then Word)</option>
+              <option value="libreoffice" data-i18n="wordEngineLo">LibreOffice Only</option>
+              <option value="word" data-i18n="wordEngineWord">Microsoft Word Only</option>
+              <option value="builtin" data-i18n="wordEngineBuiltin">Built-in (.docx, no Office)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="word-engines-status" class="small-muted"></div>
+        <div class="field-row">
+          <label data-i18n="loPathLabel">Custom LibreOffice path (optional, e.g. portable soffice.exe)</label>
+          <div class="inline-group">
+            <input id="exp-lo-path" type="text" placeholder="Auto-detect" />
+            <button id="btn-browse-lo" class="ctrl-btn" data-i18n="browseBtn">Browse</button>
+            <button id="btn-clear-word-cache" class="ctrl-btn" data-i18n="clearCacheBtn">Clear Cache</button>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="exp-show-all" type="checkbox" checked />
+          <span data-i18n="showAllLabel">Show all file types (uncheck for PDFs, Word docs & folders only)</span>
+        </label>
+
+        <div class="section-divider" data-i18n="addNetTitle">Add Network Folder (UNC Share)</div>
+        <div class="field-grid-2">
+          <input id="net-name" type="text" placeholder="Display Name (e.g. School Server)" />
+          <input id="net-path" type="text" placeholder="\\server\shared\lessons" />
+        </div>
+        <div class="btn-row">
+          <button id="btn-add-net" class="ctrl-btn ctrl-btn-primary" data-i18n="addNetBtn">Test & Add Network Folder</button>
+          <button id="btn-add-local" class="ctrl-btn" data-i18n="addLocalBtn">Browse & Pin Local Folder</button>
+        </div>
+        <div id="net-msg" class="small-muted"></div>
+
+        <div class="list-box" id="shares-list"></div>
+
+        <div class="section-divider" data-i18n="pinnedTitle">Pinned Folders</div>
+        <div class="list-box" id="pinned-list"></div>
+
+        <div class="section-divider" data-i18n="startupTitle">Windows Startup</div>
+        <label class="checkbox-row">
+          <input id="sys-startup" type="checkbox" />
+          <span data-i18n="startupLabel">Start דף על הלוח automatically when PC turns on</span>
+        </label>
+
+        <div class="section-divider" data-i18n="updatesTitle">Online Updates (GitHub)</div>
+        <div class="field-row">
+          <label data-i18n="updateRepoLabel">GitHub Repository (owner/repo)</label>
+          <input id="upd-repo" type="text" placeholder="a025803922-lgtm/daf-al-haluach" />
+        </div>
+        <label class="checkbox-row">
+          <input id="upd-auto" type="checkbox" checked />
+          <span data-i18n="updateAutoCheck">Check for updates automatically on startup</span>
+        </label>
+        <div class="btn-row">
+          <button id="btn-check-upd" class="ctrl-btn ctrl-btn-primary" data-i18n="checkUpdateBtn">Check for Updates</button>
+          <button id="btn-install-upd" class="ctrl-btn ctrl-btn-accent" data-i18n="installUpdateBtn">Install Update & Restart</button>
+        </div>
+        <div id="upd-status" class="small-muted"></div>
+      </div>
+    </section>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="control.js"></script>
+</body>
+</html>

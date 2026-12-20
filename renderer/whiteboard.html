@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>דף על הלוח — Whiteboard</title>
+  <link rel="stylesheet" href="whiteboard.css" />
+</head>
+<body class="theme-dark">
+  <!-- Open Document Tabs Bar -->
+  <div id="tabs-bar" class="tabs-bar hidden">
+    <div id="tabs-list" class="tabs-list"></div>
+    <button id="btn-new-tab" class="tab-add-btn" title="Open another file">+</button>
+  </div>
+
+  <!-- Main Content (Full height, leaves room only for right sidebar) -->
+  <main id="explorer-view" class="main-view">
+    <div id="breadcrumbs-bar" class="breadcrumbs-bar">
+      <div id="breadcrumbs" class="breadcrumbs" dir="auto">Home</div>
+    </div>
+    <div id="explorer-content" class="explorer-content"></div>
+  </main>
+
+  <main id="pdf-view" class="main-view viewer-view hidden">
+    <div id="pdf-scroll" class="pdf-scroll">
+      <div id="pdf-pages" class="pdf-pages"></div>
+    </div>
+  </main>
+
+  <main id="image-view" class="main-view viewer-view hidden">
+    <div id="image-scroll" class="image-scroll">
+      <img id="image-el" class="image-el" alt="" draggable="false" />
+    </div>
+  </main>
+
+  <!-- Right-Hand Vertical Sidebar: Explorer Mode -->
+  <aside id="explorer-sidebar" class="sidebar">
+    <div class="sb-brand" title="דף על הלוח">
+      <img src="app://local/assets/icon.png" class="sb-logo" alt="דף" />
+    </div>
+
+    <div class="sb-group">
+      <button id="btn-home" class="wb-btn wb-btn-primary">
+        <span class="btn-icon">⌂</span><span class="btn-label" data-i18n="home">Home</span>
+      </button>
+      <button id="btn-back" class="wb-btn">
+        <span class="btn-icon">←</span><span class="btn-label" data-i18n="back">Back</span>
+      </button>
+      <button id="btn-up" class="wb-btn">
+        <span class="btn-icon">↑</span><span class="btn-label" data-i18n="up">Up</span>
+      </button>
+    </div>
+
+    <div class="sb-sep"></div>
+
+    <div class="sb-group">
+      <button id="btn-filter" class="wb-btn">
+        <span class="btn-icon">▤</span><span id="filter-label" class="btn-label">All</span>
+      </button>
+      <button id="btn-size" class="wb-btn">
+        <span class="btn-icon">⊞</span><span id="size-label" class="btn-label">Large</span>
+      </button>
+      <button id="btn-pin" class="wb-btn hidden">
+        <span class="btn-icon">☆</span><span id="pin-label" class="btn-label">Pin</span>
+      </button>
+      <button id="btn-refresh" class="wb-btn">
+        <span class="btn-icon">⟳</span><span class="btn-label" data-i18n="refresh">Refresh</span>
+      </button>
+    </div>
+
+    <div class="sb-spacer"></div>
+
+    <div class="sb-scroll-pair">
+      <button id="btn-exp-scroll-up" class="scroll-btn" title="Scroll Up">▲</button>
+      <button id="btn-exp-scroll-down" class="scroll-btn" title="Scroll Down">▼</button>
+    </div>
+  </aside>
+
+  <!-- Right-Hand Vertical Sidebar: PDF / Image Viewer Mode -->
+  <aside id="viewer-sidebar" class="sidebar hidden">
+    <div class="sb-group">
+      <button id="btn-close-viewer" class="wb-btn wb-btn-primary">
+        <span class="btn-icon">←</span><span class="btn-label" data-i18n="files">Files</span>
+      </button>
+      <div id="viewer-filename" class="viewer-filename" dir="auto"></div>
+    </div>
+
+    <div class="sb-sep"></div>
+
+    <div class="sb-group" id="pdf-page-controls">
+      <div class="sb-pair">
+        <button id="btn-prev-page" class="wb-btn wb-btn-half"><span class="btn-icon">‹</span></button>
+        <button id="btn-next-page" class="wb-btn wb-btn-half"><span class="btn-icon">›</span></button>
+      </div>
+      <div id="page-indicator" class="page-indicator">1 / 1</div>
+    </div>
+
+    <div class="sb-group">
+      <div class="sb-pair">
+        <button id="btn-zoom-out" class="wb-btn wb-btn-half"><span class="btn-icon">−</span></button>
+        <button id="btn-zoom-in" class="wb-btn wb-btn-half"><span class="btn-icon">+</span></button>
+      </div>
+      <div id="zoom-indicator" class="zoom-indicator">100%</div>
+      <div class="sb-pair">
+        <button id="btn-fit-width" class="wb-btn wb-btn-half"><span class="btn-label-sm" data-i18n="fitW">Fit W</span></button>
+        <button id="btn-fit-page" class="wb-btn wb-btn-half"><span class="btn-label-sm" data-i18n="fitP">Fit P</span></button>
+      </div>
+      <div class="sb-pair">
+        <button id="btn-rotate" class="wb-btn wb-btn-half" title="Rotate 90°"><span class="btn-icon">↻</span></button>
+        <button id="btn-pure-fs" class="wb-btn wb-btn-half wb-btn-accent" title="Pure Fullscreen"><span class="btn-icon">⛶</span></button>
+      </div>
+    </div>
+
+    <div class="sb-spacer"></div>
+
+    <div class="sb-scroll-pair">
+      <button id="btn-view-scroll-up" class="scroll-btn" title="Scroll Up">▲</button>
+      <button id="btn-view-scroll-down" class="scroll-btn" title="Scroll Down">▼</button>
+    </div>
+  </aside>
+
+  <!-- Pure Fullscreen Subtle Right-Edge Restore Tab -->
+  <button id="fs-restore-tab" class="fs-restore-tab hidden" data-i18n="showControls">Show Controls</button>
+
+  <!-- Big AirMouse Right-Click Quick Menu Overlay -->
+  <div id="quick-menu-overlay" class="quick-menu-overlay hidden">
+    <div class="quick-menu-card">
+      <div id="quick-menu-title" class="quick-menu-title">Menu</div>
+      <div id="quick-menu-grid" class="quick-menu-grid"></div>
+      <button id="quick-menu-close" class="qm-btn qm-btn-close" data-i18n="closeMenu">Close Menu</button>
+    </div>
+  </div>
+
+  <!-- Loading / Error Banner -->
+  <div id="loading-overlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+    <div id="loading-text">Loading...</div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- High-Visibility Virtual AirMouse Cursor -->
+  <div id="whiteboard-cursor" class="whiteboard-cursor" style="transform: translate(600px, 400px);">
+    <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
+      <path d="M5 3 L32 18 L19 21 L14 34 Z" fill="#ffffff" stroke="#0f172a" stroke-width="3.2" stroke-linejoin="round"/>
+      <path d="M5 3 L32 18 L19 21 L14 34 Z" fill="#ffffff" stroke="#38bdf8" stroke-width="1.2" stroke-linejoin="round"/>
+    </svg>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script type="module" src="whiteboard.js"></script>
+</body>
+</html>

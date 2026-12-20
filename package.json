@@ -1,0 +1,16 @@
+{
+  "name": "classroom-projector-studio",
+  "version": "1.0.0",
+  "description": "Direct-to-Sony VPL classroom whiteboard File Explorer & PDF Viewer with isolated USB AirMouse control",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/test-core.js"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^5.0.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
