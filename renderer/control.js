@@ -62,6 +62,12 @@ const els = {
   sysStartup: document.getElementById('sys-startup'),
   expRestoreSession: document.getElementById('exp-restore-session'),
   btnCtrlFreeze: document.getElementById('btn-ctrl-freeze'),
+  btnLockPc: document.getElementById('btn-lock-pc'),
+  sysPreventSleep: document.getElementById('sys-prevent-sleep'),
+  sysPinLockEnabled: document.getElementById('sys-pin-lock-enabled'),
+  sysPinCode: document.getElementById('sys-pin-code'),
+  pinCodeRow: document.getElementById('pin-code-row'),
+  btnSavePin: document.getElementById('btn-save-pin'),
   updRepo: document.getElementById('upd-repo'),
   updAuto: document.getElementById('upd-auto'),
   updStatus: document.getElementById('upd-status'),
@@ -171,6 +177,12 @@ function renderConfig() {
   els.expLoPath.value = config.explorer.libreOfficePath || '';
   els.expShowAll.checked = config.explorer.showAllFiles !== false;
   if (els.expRestoreSession) els.expRestoreSession.checked = config.explorer?.restoreSession !== false;
+  if (els.sysPreventSleep) els.sysPreventSleep.checked = config.system?.preventSleep !== false;
+  const pinOn = config.system?.pinLockEnabled !== false;
+  if (els.sysPinLockEnabled) els.sysPinLockEnabled.checked = pinOn;
+  if (els.sysPinCode) els.sysPinCode.value = config.system?.pinCode || '1234';
+  els.btnLockPc?.classList.toggle('hidden', !pinOn);
+  els.pinCodeRow?.classList.toggle('hidden', !pinOn);
   els.updRepo.value = config.updater?.repo || 'a025803922-lgtm/daf-al-haluach';
   els.updAuto.checked = config.updater?.autoCheck !== false;
 
@@ -583,6 +595,33 @@ if (api.onFreezeState) {
 
 els.expRestoreSession?.addEventListener('change', async () => {
   config = await api.saveConfig({ explorer: { restoreSession: els.expRestoreSession.checked } });
+});
+
+els.btnLockPc?.addEventListener('click', () => {
+  if (api.lockPcScreen) api.lockPcScreen();
+});
+
+els.sysPreventSleep?.addEventListener('change', async () => {
+  config = await api.saveConfig({ system: { preventSleep: els.sysPreventSleep.checked } });
+});
+
+els.sysPinLockEnabled?.addEventListener('change', async () => {
+  config = await api.saveConfig({ system: { pinLockEnabled: els.sysPinLockEnabled.checked } });
+});
+
+async function savePinCode() {
+  const pin = (els.sysPinCode?.value || '').trim();
+  if (!pin) return;
+  config = await api.saveConfig({ system: { pinCode: pin } });
+  if (els.btnSavePin) {
+    els.btnSavePin.textContent = t('pinSavedBtn');
+    setTimeout(() => { els.btnSavePin.textContent = t('savePinBtn'); }, 1400);
+  }
+}
+
+els.btnSavePin?.addEventListener('click', savePinCode);
+els.sysPinCode?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') savePinCode();
 });
 
 async function init() {

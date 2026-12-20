@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, protocol, globalShortcut, Tray, Menu, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, globalShortcut, Tray, Menu, nativeImage, dialog, powerSaveBlocker, powerMonitor, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
@@ -105,6 +105,11 @@ const DEFAULT_CONFIG = {
     autoCheck: true,
     lastInstalledSha: '',
   },
+  system: {
+    preventSleep: true,
+    pinLockEnabled: true,
+    pinCode: '1234',
+  },
 };
 
 function deepMerge(target, source) {
@@ -132,6 +137,9 @@ let annotationsPath = '';
 let annotationsMap = {};
 let projectorFrozen = false;
 let lastLiveJpeg = null;
+let sleepBlockerId = null;
+let lockWins = [];
+let isPcLocked = false;
 let whiteboardWin = null;
 let controlWin = null;
 let tray = null;
@@ -213,6 +221,93 @@ function setProjectorFrozen(enable) {
   if (streamer) {
     streamer._log(projectorFrozen ? 'Projector stream FROZEN' : 'Projector stream UNFROZEN');
   }
+}
+
+function syncSleepBlocker() {
+  const want = !IS_SMOKE_TEST && Boolean(config.system?.preventSleep !== false);
+  if (want) {
+    if (sleepBlockerId === null || !powerSaveBlocker.isStarted(sleepBlockerId)) {
+      sleepBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } else if (sleepBlockerId !== null) {
+    if (powerSaveBlocker.isStarted(sleepBlockerId)) {
+      powerSaveBlocker.stop(sleepBlockerId);
+    }
+    sleepBlockerId = null;
+  }
+}
+
+function lockPcScreen() {
+  if (!config.system?.pinLockEnabled) {
+    return { ok: false, error: 'PIN lock is disabled in Settings' };
+  }
+  if (isPcLocked) return { ok: true };
+  isPcLocked = true;
+  syncBridgeConfig();
+
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const ordered = [primary, ...displays.filter((d) => d.id !== primary.id)];
+
+  ordered.forEach((d, idx) => {
+    const isPrimary = idx === 0;
+    const win = new BrowserWindow({
+      x: d.bounds.x,
+      y: d.bounds.y,
+      width: d.bounds.width,
+      height: d.bounds.height,
+      fullscreen: true,
+      alwaysOnTop: true,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      skipTaskbar: !isPrimary,
+      backgroundColor: '#020617',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.on('close', (e) => {
+      if (isPcLocked && !isQuitting) e.preventDefault();
+    });
+    win.loadURL(isPrimary ? 'app://local/lock.html' : 'app://local/lock.html?secondary=1');
+    if (isPrimary) {
+      win.once('ready-to-show', () => {
+        win.show();
+        win.focus();
+      });
+    }
+    lockWins.push(win);
+  });
+  if (streamer) streamer._log('PC Monitor PIN Lock ENABLED (AirMouse stays active)');
+  return { ok: true };
+}
+
+function unlockPcScreen() {
+  isPcLocked = false;
+  const wins = lockWins;
+  lockWins = [];
+  for (const w of wins) {
+    try {
+      if (w && !w.isDestroyed()) w.destroy();
+    } catch {}
+  }
+  if (streamer && wins.length > 0) streamer._log('PC Monitor PIN Lock UNLOCKED');
+  return { ok: true };
+}
+
+function verifyAndUnlockPin(enteredPin) {
+  const expected = String(config.system?.pinCode || '1234').trim();
+  const actual = String(enteredPin || '').trim();
+  if (actual && actual === expected) {
+    unlockPcScreen();
+    return { ok: true };
+  }
+  return { ok: false };
 }
 
 function registerAppProtocol() {
@@ -811,6 +906,10 @@ function updateTrayMenu() {
         if (controlWin) { controlWin.show(); controlWin.focus(); }
       },
     },
+    ...(config.system?.pinLockEnabled !== false ? [{
+      label: '🔒 Lock PC Screen',
+      click: () => lockPcScreen(),
+    }] : []),
     {
       label: 'Reconnect Projector Now',
       click: () => { if (streamer) streamer.reconnectNow(); },
@@ -891,6 +990,10 @@ function registerIPC() {
       whiteboardWin.setContentSize(Number(config.projector.width) || 1280, Number(config.projector.height) || 800);
     }
     syncBridgeConfig();
+    syncSleepBlocker();
+    if (!config.system?.pinLockEnabled && isPcLocked) {
+      unlockPcScreen();
+    }
     updateTrayMenu();
     pushWhiteboardEvent('whiteboard:config-updated', config);
     pushControlEvent('control:config-updated', config);
@@ -933,6 +1036,12 @@ function registerIPC() {
     return projectorFrozen;
   });
   ipcMain.handle('system:isSmokeTest', () => IS_SMOKE_TEST);
+  ipcMain.handle('system:lockPc', () => lockPcScreen());
+  ipcMain.handle('system:unlockPin', (_e, pin) => verifyAndUnlockPin(pin));
+  ipcMain.handle('system:getLockState', () => ({
+    locked: isPcLocked,
+    preventSleepActive: sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId),
+  }));
 
   ipcMain.handle('fs:listDir', async (_e, dirPath) => fsService.listDirectory(dirPath));
   ipcMain.handle('fs:validatePath', async (_e, targetPath) => fsService.validatePath(targetPath));
@@ -1471,6 +1580,15 @@ async function runSmokeTest() {
       throw new Error('v1.5 Features smoke test failed');
     }
 
+    // PIN Lock verification + lock.html presence check (no fullscreen window opened during smoke test)
+    const lockHtmlExists = fs.existsSync(path.join(RENDERER_DIR, 'lock.html'));
+    const wrongPinRes = verifyAndUnlockPin('0000');
+    const rightPinRes = verifyAndUnlockPin(config.system?.pinCode || '1234');
+    console.log('PIN Lock Check:', JSON.stringify({ lockHtmlExists, wrongPinRes, rightPinRes }));
+    if (!lockHtmlExists || wrongPinRes.ok !== false || rightPinRes.ok !== true) {
+      throw new Error('PIN Lock smoke test failed');
+    }
+
     if (!NO_PROJECTOR) {
       console.log('Running 10-second live stability test against projector...');
       let connectedOnce = false;
@@ -1519,8 +1637,20 @@ if (!IS_SMOKE_TEST) {
 app.whenReady().then(() => {
   loadConfig();
   loadAnnotations();
+  syncSleepBlocker();
   registerAppProtocol();
   registerIPC();
+
+  powerMonitor.on('lock-screen', () => {
+    if (config.system?.preventSleep !== false && streamer) {
+      streamer._log('Windows locked — projector stream kept alive');
+      if (!projectorFrozen && lastLiveJpeg) streamer.setFrame(lastLiveJpeg);
+    }
+  });
+  powerMonitor.on('unlock-screen', () => {
+    syncBridgeConfig();
+    if (streamer) streamer._log('Windows unlocked — AirMouse re-synced');
+  });
 
   streamer = new PwLinkStreamer(config.projector);
   streamer.on('status', (st) => {
@@ -1572,6 +1702,11 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  unlockPcScreen();
+  if (sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)) {
+    powerSaveBlocker.stop(sleepBlockerId);
+    sleepBlockerId = null;
+  }
   stopAirMouseBridge();
   if (streamer) streamer.stop();
 });

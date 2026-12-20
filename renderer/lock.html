@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>דף על הלוח — Locked</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at top, #0f172a 0%, #020617 70%);
+      color: #f8fafc;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    body.lang-he { direction: rtl; }
+    .lock-card {
+      width: 390px;
+      max-width: 92vw;
+      background: rgba(15, 23, 42, 0.92);
+      border: 2px solid #334155;
+      border-radius: 24px;
+      padding: 32px 28px 26px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .secondary-wrap {
+      text-align: center;
+      opacity: 0.7;
+    }
+    .logo {
+      width: 72px;
+      height: 72px;
+      border-radius: 18px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      font-weight: 800;
+    }
+    .sub {
+      margin: 0 0 22px;
+      font-size: 14px;
+      color: #94a3b8;
+      line-height: 1.45;
+    }
+    .pin-input {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 12px;
+      border: 2px solid #334155;
+      background: #020617;
+      color: #f8fafc;
+      font-size: 24px;
+      letter-spacing: 8px;
+      text-align: center;
+      outline: none;
+      margin-bottom: 10px;
+    }
+    .pin-input:focus {
+      border-color: #38bdf8;
+    }
+    .err {
+      min-height: 22px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #fb7185;
+      margin-bottom: 12px;
+    }
+    .keypad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      direction: ltr;
+    }
+    .key-btn {
+      height: 56px;
+      border-radius: 14px;
+      border: 2px solid #334155;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 22px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.1s ease, border-color 0.1s ease, transform 0.06s ease;
+    }
+    .key-btn:hover {
+      background: #29384e;
+      border-color: #38bdf8;
+    }
+    .key-btn:active {
+      transform: scale(0.96);
+    }
+    .key-unlock {
+      background: #0284c7;
+      border-color: #38bdf8;
+      font-size: 17px;
+    }
+    .key-unlock:hover {
+      background: #0369a1;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="secondary-view" class="secondary-wrap hidden">
+    <img src="app://local/assets/icon.png" class="logo" alt="דף" />
+    <h1 id="sec-title">PC Screen Locked</h1>
+  </div>
+
+  <div id="primary-view" class="lock-card hidden">
+    <img src="app://local/assets/icon.png" class="logo" alt="דף" />
+    <h1 id="lock-title">PC Screen Locked</h1>
+    <p class="sub" id="lock-sub">Whiteboard &amp; AirMouse remain active on the projector.</p>
+    <input id="pin-input" class="pin-input" type="password" autocomplete="off" placeholder="••••" />
+    <div id="lock-err" class="err"></div>
+    <div class="keypad">
+      <button type="button" class="key-btn" data-digit="1">1</button>
+      <button type="button" class="key-btn" data-digit="2">2</button>
+      <button type="button" class="key-btn" data-digit="3">3</button>
+      <button type="button" class="key-btn" data-digit="4">4</button>
+      <button type="button" class="key-btn" data-digit="5">5</button>
+      <button type="button" class="key-btn" data-digit="6">6</button>
+      <button type="button" class="key-btn" data-digit="7">7</button>
+      <button type="button" class="key-btn" data-digit="8">8</button>
+      <button type="button" class="key-btn" data-digit="9">9</button>
+      <button type="button" class="key-btn" id="btn-bksp">⌫</button>
+      <button type="button" class="key-btn" data-digit="0">0</button>
+      <button type="button" class="key-btn key-unlock" id="btn-unlock">✓</button>
+    </div>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script>
+    (async function () {
+      const params = new URLSearchParams(window.location.search);
+      const isSecondary = params.get('secondary') === '1';
+      let lang = 'en';
+      try {
+        const cfg = await window.classroomAPI.getConfig();
+        lang = cfg?.ui?.language === 'he' ? 'he' : 'en';
+      } catch {}
+      const t = (k) => window.dafT(lang, k);
+      document.body.classList.toggle('lang-he', lang === 'he');
+      document.documentElement.lang = lang;
+
+      if (isSecondary) {
+        document.getElementById('sec-title').textContent = t('lockTitle');
+        document.getElementById('secondary-view').classList.remove('hidden');
+        return;
+      }
+
+      document.getElementById('primary-view').classList.remove('hidden');
+      document.getElementById('lock-title').textContent = t('lockTitle');
+      document.getElementById('lock-sub').textContent = t('lockSub');
+      document.getElementById('btn-unlock').textContent = '✓';
+
+      const input = document.getElementById('pin-input');
+      const errEl = document.getElementById('lock-err');
+      input.focus();
+
+      async function tryUnlock() {
+        errEl.textContent = '';
+        const res = await window.classroomAPI.unlockWithPin(input.value);
+        if (!res || !res.ok) {
+          errEl.textContent = t('lockWrongPin');
+          input.value = '';
+          input.focus();
+        }
+      }
+
+      document.querySelectorAll('[data-digit]').forEach((b) => {
+        b.addEventListener('click', () => {
+          errEl.textContent = '';
+          input.value += b.dataset.digit;
+          input.focus();
+        });
+      });
+      document.getElementById('btn-bksp').addEventListener('click', () => {
+        input.value = input.value.slice(0, -1);
+        input.focus();
+      });
+      document.getElementById('btn-unlock').addEventListener('click', tryUnlock);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') tryUnlock();
+      });
+      window.addEventListener('focus', () => input.focus());
+    })();
+  </script>
+</body>
+</html>

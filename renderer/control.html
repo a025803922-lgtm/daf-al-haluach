@@ -16,6 +16,7 @@
       </div>
     </div>
     <div class="header-actions">
+      <button id="btn-lock-pc" class="ctrl-btn" title="Lock PC monitor while AirMouse stays active">🔒 <span data-i18n="lockPcBtn">Lock PC</span></button>
       <button id="btn-header-update" class="ctrl-btn ctrl-btn-lang" data-i18n="updatesBtn">Updates</button>
       <button id="btn-lang-toggle" class="ctrl-btn ctrl-btn-lang">עברית</button>
       <button id="btn-toggle-iso" class="ctrl-btn ctrl-btn-accent" title="Shortcut: Ctrl+Shift+M">
@@ -278,6 +279,23 @@
           <input id="exp-restore-session" type="checkbox" checked />
           <span data-i18n="restoreSessionLabel">Restore last open PDF tabs on startup</span>
         </label>
+
+        <div class="section-divider" data-i18n="lockPowerTitle">Lock Screen &amp; Power</div>
+        <label class="checkbox-row">
+          <input id="sys-prevent-sleep" type="checkbox" checked />
+          <span data-i18n="preventSleepLabel">Keep projector streaming when Windows locks or monitor turns off</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="sys-pin-lock-enabled" type="checkbox" checked />
+          <span data-i18n="pinLockEnabledLabel">Enable PC Monitor PIN Lock (keeps AirMouse active on whiteboard)</span>
+        </label>
+        <div class="field-row" id="pin-code-row">
+          <label data-i18n="pinCodeLabel">Unlock PIN Code (default: 1234)</label>
+          <div class="inline-group">
+            <input id="sys-pin-code" type="text" maxlength="12" placeholder="1234" />
+            <button id="btn-save-pin" class="ctrl-btn ctrl-btn-primary" data-i18n="savePinBtn">Save PIN</button>
+          </div>
+        </div>
 
         <div class="section-divider" id="updates-section" data-i18n="updatesTitle">Online Updates (GitHub)</div>
         <div class="field-row">

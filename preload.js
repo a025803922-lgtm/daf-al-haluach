@@ -48,6 +48,9 @@ contextBridge.exposeInMainWorld('classroomAPI', {
   // System
   getAppVersion: () => ipcRenderer.invoke('system:getVersion'),
   isSmokeTest: () => ipcRenderer.invoke('system:isSmokeTest'),
+  lockPcScreen: () => ipcRenderer.invoke('system:lockPc'),
+  unlockWithPin: (pin) => ipcRenderer.invoke('system:unlockPin', pin),
+  getLockState: () => ipcRenderer.invoke('system:getLockState'),
   browseFolder: () => ipcRenderer.invoke('system:browseFolder'),
   getStartupStatus: () => ipcRenderer.invoke('system:getStartupStatus'),
   setStartup: (enable) => ipcRenderer.invoke('system:setStartup', enable),
