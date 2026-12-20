@@ -24,6 +24,9 @@ const els = {
   pinLabel: document.getElementById('pin-label'),
   viewerFilename: document.getElementById('viewer-filename'),
   pdfPageControls: document.getElementById('pdf-page-controls'),
+  pdfHlSep: document.getElementById('pdf-hl-sep'),
+  pdfHlControls: document.getElementById('pdf-hl-controls'),
+  btnHighlight: document.getElementById('btn-highlight'),
   pageIndicator: document.getElementById('page-indicator'),
   zoomIndicator: document.getElementById('zoom-indicator'),
   fsRestoreTab: document.getElementById('fs-restore-tab'),
@@ -254,6 +257,9 @@ function switchMode(newMode) {
   els.pdfView.classList.toggle('hidden', newMode !== 'pdf');
   els.imageView.classList.toggle('hidden', newMode !== 'image');
   els.pdfPageControls.classList.toggle('hidden', newMode !== 'pdf');
+  els.pdfHlSep?.classList.toggle('hidden', newMode !== 'pdf');
+  els.pdfHlControls?.classList.toggle('hidden', newMode !== 'pdf');
+  els.cursor.classList.toggle('highlight-active', newMode === 'pdf' && pdfViewer.highlightMode);
 
   if (newMode === 'explorer') {
     setPureFullscreen(false);
@@ -738,6 +744,11 @@ function openQuickMenu() {
         { label: `← ${t('backToFiles')}`, action: () => switchMode('explorer') },
         { label: `＋ ${t('newTab')}`, action: () => switchMode('explorer') },
         ...(openTabs.length > 1 ? [{ label: `⇄ ${t('nextTab')}`, action: () => cycleNextTab() }] : []),
+        ...(mode === 'pdf' ? [
+          { label: `🖍 ${pdfViewer.highlightMode ? t('highlightOn') : t('highlightOff')}`, action: () => toggleHighlightMode() },
+          { label: `↶ ${t('undoHighlight')}`, action: () => handleAction('undo-highlight') },
+          { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
+        ] : []),
         ...(activeTabId ? [{ label: `× ${t('closeTab')}`, action: () => closeTab(activeTabId) }] : []),
       ];
 
@@ -772,6 +783,19 @@ function toggleTileSize() {
   config.explorer.tileSize = next;
   applyLanguageAndTheme();
   api.saveConfig({ explorer: { tileSize: next } });
+}
+
+function syncHighlightUI() {
+  const on = Boolean(pdfViewer.highlightMode);
+  els.btnHighlight?.classList.toggle('active', on);
+  els.cursor.classList.toggle('highlight-active', mode === 'pdf' && on);
+}
+
+function toggleHighlightMode(forceVal) {
+  const next = typeof forceVal === 'boolean' ? forceVal : !pdfViewer.highlightMode;
+  pdfViewer.setHighlightMode(next);
+  syncHighlightUI();
+  showToast(next ? t('highlightOnToast') : t('highlightOffToast'), 1800);
 }
 
 function refreshCurrent() {
@@ -850,6 +874,19 @@ async function handleAction(type, payload = {}) {
     case 'toggle-fullscreen':
       setPureFullscreen(!pureFullscreen);
       break;
+    case 'toggle-highlight':
+      if (mode === 'pdf') toggleHighlightMode();
+      break;
+    case 'undo-highlight':
+      if (mode === 'pdf') {
+        showToast(pdfViewer.undoHighlight() ? t('highlightUndone') : t('noHighlights'), 1100);
+      }
+      break;
+    case 'clear-highlights':
+      if (mode === 'pdf') {
+        showToast(pdfViewer.clearHighlights() > 0 ? t('highlightsCleared') : t('noHighlights'), 1200);
+      }
+      break;
     case 'right-click':
       if (!els.quickMenuOverlay.classList.contains('hidden')) {
         closeQuickMenu();
@@ -903,6 +940,9 @@ document.getElementById('btn-fit-width').addEventListener('click', () => mode ==
 document.getElementById('btn-fit-page').addEventListener('click', () => mode === 'pdf' ? pdfViewer.fitPage() : fitImagePage());
 document.getElementById('btn-rotate').addEventListener('click', () => handleAction('rotate'));
 document.getElementById('btn-pure-fs').addEventListener('click', () => setPureFullscreen(true));
+els.btnHighlight?.addEventListener('click', () => toggleHighlightMode());
+document.getElementById('btn-hl-undo')?.addEventListener('click', () => handleAction('undo-highlight'));
+document.getElementById('btn-hl-clear')?.addEventListener('click', () => handleAction('clear-highlights'));
 document.getElementById('btn-exp-scroll-up').addEventListener('click', () => handleAction('scroll-up'));
 document.getElementById('btn-exp-scroll-down').addEventListener('click', () => handleAction('scroll-down'));
 document.getElementById('btn-view-scroll-up').addEventListener('click', () => handleAction('scroll-up'));

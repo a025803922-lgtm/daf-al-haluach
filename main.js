@@ -1217,6 +1217,61 @@ async function runSmokeTest() {
       throw new Error('Word-to-PDF smoke test failed: ' + JSON.stringify(result.stDocx));
     }
 
+    // Yellow Highlighter smoke test (real sendInputEvent drag + zoom persistence + undo)
+    const hlRects = await whiteboardWin.webContents.executeJavaScript(`
+      (async () => {
+        await window.__wbTest.setZoom(1.0);
+        const scroll = document.getElementById('pdf-scroll');
+        if (scroll) { scroll.scrollTop = 0; scroll.scrollLeft = 0; }
+        await new Promise(r => setTimeout(r, 250));
+        window.__wbTest.action('toggle-highlight');
+        await new Promise(r => setTimeout(r, 100));
+        const slot = document.querySelector('.pdf-page-slot');
+        if (!slot) return null;
+        const r = slot.getBoundingClientRect();
+        const x1 = Math.round(Math.max(r.left + 20, r.left + r.width * 0.25));
+        const x2 = Math.round(Math.min(r.right - 20, r.left + r.width * 0.75));
+        const y1 = Math.round(Math.max(r.top + 20, r.top + r.height * 0.18));
+        const y2 = Math.round(Math.min(r.bottom - 20, r.top + r.height * 0.28));
+        return { modeOn: window.__wbTest.getState().highlightMode, x1, y1, x2, y2 };
+      })();
+    `);
+    if (!hlRects || !hlRects.modeOn) {
+      throw new Error('Highlight mode did not activate: ' + JSON.stringify(hlRects));
+    }
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: hlRects.x1, y: hlRects.y1 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: hlRects.x1, y: hlRects.y1, button: 'left', clickCount: 1 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: hlRects.x2, y: hlRects.y2 });
+    whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: hlRects.x2, y: hlRects.y2, button: 'left', clickCount: 1 });
+    await new Promise((r) => setTimeout(r, 350));
+    const hlAfter = await whiteboardWin.webContents.executeJavaScript(`
+      (async () => {
+        const countAfterDrag = window.__wbTest.getState().highlightCount;
+        const rectsAfterDrag = document.querySelectorAll('.pdf-hl-rect').length;
+        await window.__wbTest.setZoom(2.0);
+        await new Promise(r => setTimeout(r, 350));
+        const rectsAfterZoom = document.querySelectorAll('.pdf-hl-rect').length;
+        window.__wbTest.action('undo-highlight');
+        await new Promise(r => setTimeout(r, 150));
+        const countAfterUndo = window.__wbTest.getState().highlightCount;
+        const rectsAfterUndo = document.querySelectorAll('.pdf-hl-rect').length;
+        window.__wbTest.action('toggle-highlight');
+        const modeAfterOff = window.__wbTest.getState().highlightMode;
+        return { countAfterDrag, rectsAfterDrag, rectsAfterZoom, countAfterUndo, rectsAfterUndo, modeAfterOff };
+      })();
+    `);
+    console.log('Yellow Highlighter Test:', JSON.stringify(hlAfter));
+    if (
+      hlAfter.countAfterDrag !== 1 ||
+      hlAfter.rectsAfterDrag < 1 ||
+      hlAfter.rectsAfterZoom < 1 ||
+      hlAfter.countAfterUndo !== 0 ||
+      hlAfter.rectsAfterUndo !== 0 ||
+      hlAfter.modeAfterOff !== false
+    ) {
+      throw new Error('Yellow Highlighter smoke test failed: ' + JSON.stringify(hlAfter));
+    }
+
     if (!NO_PROJECTOR) {
       console.log('Running 10-second live stability test against projector...');
       let connectedOnce = false;

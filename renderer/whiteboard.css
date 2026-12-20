@@ -159,6 +159,18 @@ body.theme-light .sidebar {
   color: #fff;
 }
 
+.wb-btn-hl.active {
+  background: #facc15;
+  border-color: #fef08a;
+  color: #0f172a;
+  box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.35);
+}
+
+.wb-btn-hl.active:hover {
+  background: #eab308;
+  color: #0f172a;
+}
+
 .btn-icon {
   font-size: 21px;
   line-height: 1;
@@ -601,6 +613,30 @@ body.theme-light .viewer-view {
   display: block;
 }
 
+.pdf-highlight-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  z-index: 2;
+}
+
+.pdf-hl-rect {
+  position: absolute;
+  background: #fff176;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.pdf-hl-preview {
+  position: absolute;
+  background: rgba(255, 235, 59, 0.45);
+  border: 2px dashed #eab308;
+  border-radius: 3px;
+  pointer-events: none;
+  z-index: 5;
+}
+
 .pdf-page-badge {
   position: absolute;
   bottom: 10px;
@@ -764,6 +800,10 @@ body.theme-light .viewer-view {
 
 .whiteboard-cursor.clicking svg path:first-child {
   fill: #38bdf8;
+}
+
+.whiteboard-cursor.highlight-active svg path:first-child {
+  fill: #fde047;
 }
 
 /* Custom large scrollbars */
