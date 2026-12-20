@@ -68,8 +68,8 @@ async function listDirectory(dirPath) {
 
   for (const dirent of dirents) {
     const name = dirent.name;
-    // Skip Windows system hidden meta files
-    if (name === 'desktop.ini' || name === 'Thumbs.db' || name === '$RECYCLE.BIN' || name === 'System Volume Information') {
+    // Skip Windows system hidden meta files & Office temporary lock files
+    if (name === 'desktop.ini' || name === 'Thumbs.db' || name === '$RECYCLE.BIN' || name === 'System Volume Information' || name.startsWith('~$')) {
       continue;
     }
     const fullPath = path.win32.join(cleanPath, name);

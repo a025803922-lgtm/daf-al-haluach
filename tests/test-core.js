@@ -22,7 +22,7 @@ const {
   getParentPath,
   listDirectory,
 } = require('../fs-service');
-const { isWordFile, getEngineOrder, convertWordToPdf } = require('../doc-converter');
+const { isWordFile, detectRealFormat, getEngineOrder, convertWordToPdf } = require('../doc-converter');
 const { parseRepoSpec, buildGitHubUrls, isUpdateAvailable, applyExtractedUpdate } = require('../updater');
 
 async function run() {
@@ -99,6 +99,13 @@ async function run() {
   assert.strictEqual(isUpdateAvailable('', 'abc123'), true);
   assert.strictEqual(isUpdateAvailable('abc123', 'abc123'), false);
   assert.strictEqual(isUpdateAvailable('abc123', 'def456'), true);
+
+  // Magic-byte detection for misnamed Word files
+  assert.deepStrictEqual(detectRealFormat(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]), '.docx'), { format: 'zip', ext: '.docx' });
+  assert.deepStrictEqual(detectRealFormat(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), '.docx'), { format: 'ole2', ext: '.doc' });
+  assert.deepStrictEqual(detectRealFormat(Buffer.from('{\\rtf1\\ansi test'), '.docx'), { format: 'rtf', ext: '.rtf' });
+  assert.deepStrictEqual(detectRealFormat(Buffer.from('  <html><body>hi</body></html>'), '.docx'), { format: 'html', ext: '.html' });
+  assert.deepStrictEqual(detectRealFormat(Buffer.from('%PDF-1.7 test'), '.docx'), { format: 'pdf', ext: '.pdf' });
 
   // Direct Node.js updater applyExtractedUpdate test
   {

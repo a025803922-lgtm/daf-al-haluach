@@ -19,6 +19,52 @@ function isWordFile(filePath) {
   return WORD_EXTS.has(path.extname(filePath).toLowerCase());
 }
 
+function detectRealFormat(buf, origExt = '.docx') {
+  if (!buf || buf.length < 4) {
+    return { format: 'unknown', ext: origExt };
+  }
+  // %PDF-
+  if (buf.length >= 5 && buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46 && buf[4] === 0x2d) {
+    return { format: 'pdf', ext: '.pdf' };
+  }
+  // ZIP (real .docx / .odt)
+  if (buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {
+    return { format: 'zip', ext: origExt === '.odt' ? '.odt' : '.docx' };
+  }
+  // OLE2 Compound Document (legacy binary .doc)
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0 &&
+    buf[4] === 0xa1 && buf[5] === 0xb1 && buf[6] === 0x1a && buf[7] === 0xe1
+  ) {
+    return { format: 'ole2', ext: '.doc' };
+  }
+  let start = 0;
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    start = 3;
+  }
+  const head = buf.subarray(start, Math.min(buf.length, start + 128)).toString('utf8').trimStart();
+  const lower = head.toLowerCase();
+  if (lower.startsWith('{\\rtf')) {
+    return { format: 'rtf', ext: '.rtf' };
+  }
+  if (
+    lower.startsWith('<html') ||
+    lower.startsWith('<!doctype') ||
+    lower.startsWith('<head') ||
+    lower.startsWith('<meta')
+  ) {
+    return { format: 'html', ext: '.html' };
+  }
+  if (lower.startsWith('mime-version:')) {
+    return { format: 'mht', ext: '.mht' };
+  }
+  if (lower.startsWith('<?xml')) {
+    return { format: 'xml', ext: '.xml' };
+  }
+  return { format: 'unknown', ext: origExt };
+}
+
 function findLibreOffice(customPath) {
   if (customPath && typeof customPath === 'string' && fs.existsSync(customPath.trim())) {
     return customPath.trim();
@@ -253,15 +299,24 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
   }
 
   const job = (async () => {
-    // Copy to ASCII temp filename inside cacheDir to avoid locking network files or Unicode COM path issues
-    const srcTemp = path.join(cacheDir, `src_${hash}${ext}`);
+    // Read raw bytes first to strip Windows NTFS Zone.Identifier and detect true file format
+    const rawBytes = await fsp.readFile(filePath);
+    if (rawBytes.length === 0) {
+      throw new Error('File is empty (0 bytes)');
+    }
+    const detected = detectRealFormat(rawBytes, ext);
+    if (detected.format === 'pdf') {
+      await fsp.writeFile(finalPdfPath, rawBytes);
+      return { pdfPath: finalPdfPath, cached: false, engine: 'direct-pdf' };
+    }
+
+    // Use ASCII temp filename with detected true extension so Word/LibreOffice never reject misnamed files
+    const srcTemp = path.join(cacheDir, `src_${hash}${detected.ext}`);
     const outTemp = path.join(cacheDir, `out_${hash}.pdf`);
     const loExpected = path.join(cacheDir, `src_${hash}.pdf`);
     const loProfileDir = path.join(cacheDir, `lo_prof_${hash}`);
 
     try {
-      // Read/write raw bytes to strip Windows NTFS Zone.Identifier (Mark of the Web / Protected View)
-      const rawBytes = await fsp.readFile(filePath);
       await fsp.writeFile(srcTemp, rawBytes);
 
       let engine = null;
@@ -290,7 +345,7 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
             errors.push(err.message);
           }
         } else if (candidate === 'builtin') {
-          if (ext === '.docx' && typeof printHtmlToPdfFn === 'function') {
+          if (detected.format === 'zip' && detected.ext === '.docx' && typeof printHtmlToPdfFn === 'function') {
             try {
               const xml = await extractDocxXml(srcTemp);
               const html = docxXmlToHtml(xml, path.basename(filePath));
@@ -300,14 +355,25 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
             } catch (err) {
               errors.push(`Built-in fallback failed: ${err.message}`);
             }
-          } else if (ext !== '.docx') {
-            errors.push(`Built-in converter only supports .docx (got ${ext})`);
+          } else if (detected.format === 'html' && typeof printHtmlToPdfFn === 'function') {
+            try {
+              const pdfBuf = await printHtmlToPdfFn(rawBytes.toString('utf8'));
+              await fsp.writeFile(outTemp, pdfBuf);
+              engine = 'builtin-html';
+            } catch (err) {
+              errors.push(`Built-in HTML fallback failed: ${err.message}`);
+            }
+          } else {
+            errors.push(`Built-in converter only supports real .docx/HTML (detected ${detected.format})`);
           }
         }
       }
 
       if (!engine) {
-        throw new Error(`Could not convert Word document (mode=${preferredEngine || 'auto'}). ${errors.join(' | ')}`);
+        const magic = rawBytes.subarray(0, 8).toString('hex');
+        throw new Error(
+          `Could not convert Word document (mode=${preferredEngine || 'auto'}). ${errors.join(' | ')} [size=${rawBytes.length}B, detected=${detected.format}, magic=${magic}]`
+        );
       }
 
       const outStat = await fsp.stat(outTemp);
@@ -336,6 +402,7 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
 module.exports = {
   WORD_EXTS,
   isWordFile,
+  detectRealFormat,
   findLibreOffice,
   detectEngines,
   getEngineOrder,
