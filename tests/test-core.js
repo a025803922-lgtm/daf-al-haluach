@@ -23,7 +23,7 @@ const {
   listDirectory,
 } = require('../fs-service');
 const { isWordFile, getEngineOrder, convertWordToPdf } = require('../doc-converter');
-const { parseRepoSpec, buildGitHubUrls, isUpdateAvailable } = require('../updater');
+const { parseRepoSpec, buildGitHubUrls, isUpdateAvailable, applyExtractedUpdate } = require('../updater');
 
 async function run() {
   // 1. pwLink protocol helpers
@@ -99,6 +99,40 @@ async function run() {
   assert.strictEqual(isUpdateAvailable('', 'abc123'), true);
   assert.strictEqual(isUpdateAvailable('abc123', 'abc123'), false);
   assert.strictEqual(isUpdateAvailable('abc123', 'def456'), true);
+
+  // Direct Node.js updater applyExtractedUpdate test
+  {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-upd-test-'));
+    const tempDir = path.join(tmpRoot, 'download-tmp');
+    const extractedRoot = path.join(tempDir, 'extracted');
+    const targetDir = path.join(tmpRoot, 'app');
+    try {
+      fs.mkdirSync(path.join(extractedRoot, 'renderer'), { recursive: true });
+      fs.mkdirSync(path.join(extractedRoot, 'node_modules'), { recursive: true });
+      fs.mkdirSync(path.join(extractedRoot, '.git'), { recursive: true });
+      fs.writeFileSync(path.join(extractedRoot, 'main.js'), 'NEW_MAIN');
+      fs.writeFileSync(path.join(extractedRoot, 'renderer', 'control.html'), 'NEW_CONTROL');
+      fs.writeFileSync(path.join(extractedRoot, 'node_modules', 'skip.txt'), 'SKIP');
+      fs.writeFileSync(path.join(extractedRoot, '.git', 'skip.txt'), 'SKIP');
+
+      fs.mkdirSync(path.join(targetDir, 'renderer'), { recursive: true });
+      fs.mkdirSync(path.join(targetDir, 'node_modules'), { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'main.js'), 'OLD_MAIN');
+      fs.writeFileSync(path.join(targetDir, 'renderer', 'control.html'), 'OLD_CONTROL');
+      fs.writeFileSync(path.join(targetDir, 'node_modules', 'keep.txt'), 'KEEP');
+
+      const res = await applyExtractedUpdate({ extractedRoot, targetDir, tempDir });
+      assert.strictEqual(res.copiedCount, 2, 'Should copy only non-ignored files');
+      assert.strictEqual(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8'), 'NEW_MAIN');
+      assert.strictEqual(fs.readFileSync(path.join(targetDir, 'renderer', 'control.html'), 'utf8'), 'NEW_CONTROL');
+      assert.strictEqual(fs.readFileSync(path.join(targetDir, 'node_modules', 'keep.txt'), 'utf8'), 'KEEP');
+      assert.strictEqual(fs.existsSync(path.join(targetDir, 'node_modules', 'skip.txt')), false);
+      assert.strictEqual(fs.existsSync(path.join(targetDir, '.git')), false);
+      assert.strictEqual(fs.existsSync(tempDir), false, 'Should clean up tempDir');
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }
 
   const sorted = sortEntries([
     { name: 'notes.txt', type: 'other' },

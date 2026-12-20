@@ -175,6 +175,62 @@ async function downloadAndExtractUpdate({ repo = DEFAULT_REPO, branch = DEFAULT_
   return { tempDir, extractedRoot };
 }
 
+async function applyExtractedUpdate({ extractedRoot, targetDir, tempDir }) {
+  let copiedCount = 0;
+  const failedFiles = [];
+
+  const copyDirRecursive = async (srcDir, dstDir, isRoot) => {
+    const entries = await fsp.readdir(srcDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (isRoot && (entry.name === 'node_modules' || entry.name === '.git')) {
+        continue;
+      }
+      const srcPath = path.join(srcDir, entry.name);
+      const dstPath = path.join(dstDir, entry.name);
+      if (entry.isDirectory()) {
+        await copyDirRecursive(srcPath, dstPath, false);
+      } else if (entry.isFile()) {
+        const rel = path.relative(targetDir, dstPath);
+        await fsp.mkdir(path.dirname(dstPath), { recursive: true });
+        try {
+          await fsp.copyFile(srcPath, dstPath);
+          copiedCount++;
+        } catch (err) {
+          if (err && (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES')) {
+            await new Promise((r) => setTimeout(r, 350));
+            try {
+              await fsp.copyFile(srcPath, dstPath);
+              copiedCount++;
+              continue;
+            } catch (retryErr) {
+              if (path.extname(dstPath).toLowerCase() === '.exe') {
+                failedFiles.push(rel);
+                continue;
+              }
+              throw new Error(`Failed to update ${rel}: ${retryErr.message}`);
+            }
+          }
+          throw new Error(`Failed to update ${rel}: ${err.message}`);
+        }
+      }
+    }
+  };
+
+  await copyDirRecursive(extractedRoot, targetDir, true);
+  if (copiedCount === 0) {
+    throw new Error('Update archive contained no files to copy');
+  }
+  const hasMain = fs.existsSync(path.join(targetDir, 'main.js'));
+  const hasControl = fs.existsSync(path.join(targetDir, 'renderer', 'control.html'));
+  if (!hasMain || !hasControl) {
+    throw new Error('Update verification failed: missing main.js or renderer/control.html after copy');
+  }
+  if (tempDir) {
+    await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+  return { copiedCount, failedFiles };
+}
+
 function launchApplyScriptAndQuit({ extractedRoot, targetDir, tempDir, parentPid, relaunchExe }) {
   const scriptPath = path.join(tempDir, 'apply-update.ps1');
   const esc = (s) => String(s || '').replace(/'/g, "''");
@@ -229,5 +285,6 @@ module.exports = {
   checkForUpdates,
   downloadFileWithRedirects,
   downloadAndExtractUpdate,
+  applyExtractedUpdate,
   launchApplyScriptAndQuit,
 };

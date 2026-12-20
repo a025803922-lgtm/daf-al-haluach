@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('classroomAPI', {
   sendWhiteboardAction: (action) => ipcRenderer.invoke('whiteboard:sendAction', action),
 
   // System
+  getAppVersion: () => ipcRenderer.invoke('system:getVersion'),
   browseFolder: () => ipcRenderer.invoke('system:browseFolder'),
   getStartupStatus: () => ipcRenderer.invoke('system:getStartupStatus'),
   setStartup: (enable) => ipcRenderer.invoke('system:setStartup', enable),

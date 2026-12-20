@@ -12,6 +12,7 @@ const updater = require('./updater');
 
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 const NO_PROJECTOR = process.argv.includes('--no-projector');
+const APP_VERSION = require('./package.json').version || '1.0.0';
 const RENDERER_DIR = path.join(__dirname, 'renderer');
 const PDFJS_DIR = path.join(__dirname, 'node_modules', 'pdfjs-dist');
 const ASSETS_DIR = path.join(__dirname, 'assets');
@@ -971,6 +972,7 @@ function registerIPC() {
     }
   });
   ipcMain.handle('updater:install', async (_e, overrideRepo) => {
+    let stoppedBridge = false;
     try {
       const repo = (overrideRepo || config.updater.repo || updater.DEFAULT_REPO).trim();
       const branch = config.updater.branch || updater.DEFAULT_BRANCH;
@@ -980,27 +982,39 @@ function registerIPC() {
         currentSha: config.updater.lastInstalledSha || '',
       });
       const { tempDir, extractedRoot } = await updater.downloadAndExtractUpdate({ repo, branch });
-      config.updater.repo = repo;
-      config.updater.lastInstalledSha = check.latestSha || '';
-      saveConfig();
-      const exeLauncher = path.join(__dirname, 'DafAlHaLuach.exe');
-      const relaunchExe = fs.existsSync(exeLauncher) ? exeLauncher : process.execPath;
-      updater.launchApplyScriptAndQuit({
+      if (bridgeProc) {
+        stopAirMouseBridge();
+        stoppedBridge = true;
+        await new Promise((r) => setTimeout(r, 350));
+      }
+      const applyRes = await updater.applyExtractedUpdate({
         extractedRoot,
         targetDir: __dirname,
         tempDir,
-        parentPid: process.pid,
-        relaunchExe,
       });
+      config.updater.repo = repo;
+      config.updater.lastInstalledSha = check.latestSha || '';
+      saveConfig();
       setTimeout(() => {
         isQuitting = true;
-        app.quit();
-      }, 250);
-      return { ok: true, shortSha: check.shortSha };
+        delete process.env.ELECTRON_RUN_AS_NODE;
+        app.relaunch();
+        app.exit(0);
+      }, 400);
+      return {
+        ok: true,
+        shortSha: check.shortSha,
+        copiedCount: applyRes.copiedCount,
+        failedFiles: applyRes.failedFiles,
+      };
     } catch (err) {
+      if (stoppedBridge && !bridgeProc) {
+        startAirMouseBridge();
+      }
       return { ok: false, error: err.message };
     }
   });
+  ipcMain.handle('system:getVersion', () => APP_VERSION);
   ipcMain.handle('system:browseExe', async () => {
     const res = await dialog.showOpenDialog(controlWin, {
       properties: ['openFile'],
@@ -1283,7 +1297,7 @@ app.whenReady().then(() => {
   if (!NO_PROJECTOR && config.projector.autoConnect) {
     streamer.start();
   }
-  streamer._log('Build v2: software OSR + HiDPI scaling enabled');
+  streamer._log(`Build v${APP_VERSION}: software OSR + HiDPI scaling enabled`);
 
   if (IS_SMOKE_TEST) {
     runSmokeTest();

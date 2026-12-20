@@ -11,6 +11,7 @@ const t = (key) => window.dafT(config?.ui?.language === 'he' ? 'he' : 'en', key)
 const els = {
   headerDot: document.getElementById('header-dot'),
   headerStatus: document.getElementById('header-status'),
+  appVersion: document.getElementById('app-version'),
   isoState: document.getElementById('iso-state'),
   previewImg: document.getElementById('preview-img'),
   previewPlaceholder: document.getElementById('preview-placeholder'),
@@ -473,7 +474,7 @@ els.btnInstallUpd.addEventListener('click', async () => {
     els.btnInstallUpd.disabled = false;
     els.updStatus.textContent = `${t('updateError')}: ${res.error}`;
   } else {
-    els.updStatus.textContent = `${t('restartingUpdate')} (${res.shortSha || ''})...`;
+    els.updStatus.textContent = `${t('restartingUpdate')} (${res.shortSha || ''}, ${res.copiedCount || 0} files)...`;
   }
 });
 
@@ -556,6 +557,8 @@ api.onAirMouseEvent(async (ev) => {
 
 async function init() {
   config = await api.getConfig();
+  const ver = api.getAppVersion ? await api.getAppVersion() : '';
+  if (ver && els.appVersion) els.appVersion.textContent = `v${ver}`;
   devices = await api.getAirMouseDevices();
   els.sysStartup.checked = await api.getStartupStatus();
   renderConfig();
