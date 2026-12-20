@@ -33,6 +33,9 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+// Software output device ensures offscreen rendering works reliably on headless/cupboard PCs and RDP sessions
+app.disableHardwareAcceleration();
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -128,6 +131,9 @@ let lastCursor = { x: 640, y: 400 };
 let lastPaintAt = 0;
 let lastPreviewAt = 0;
 let lastPreviewBase64 = '';
+let paintEvents = 0;
+let lastDropReason = 'waiting for first paint';
+let triggerWhiteboardCapture = null;
 let pendingCaptureTimer = null;
 let lastZoomAt = 0;
 let jpegFormatChecked = false;
@@ -555,17 +561,28 @@ function createWhiteboardWindow() {
     }
   });
 
+  whiteboardWin.webContents.on('render-process-gone', (_e, details) => {
+    lastDropReason = `renderer gone: ${details?.reason || 'unknown'}`;
+    if (streamer) streamer._log(`[WB crash] ${lastDropReason}`);
+  });
+
   whiteboardWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   whiteboardWin.webContents.on('will-navigate', (e, targetUrl) => {
     if (!targetUrl.startsWith('app://')) e.preventDefault();
   });
 
   const processImage = (image) => {
-    if (!image || image.isEmpty()) return;
+    if (!image || image.isEmpty()) {
+      lastDropReason = 'empty image';
+      return;
+    }
     const sz = image.getSize();
     const expectedW = Number(config.projector.width) || 1280;
     const expectedH = Number(config.projector.height) || 800;
-    if (sz.width < 100 || sz.height < 100) return;
+    if (sz.width < 100 || sz.height < 100) {
+      lastDropReason = `tiny image ${sz.width}x${sz.height}`;
+      return;
+    }
 
     let outImg = image;
     if (sz.width !== expectedW || sz.height !== expectedH) {
@@ -585,7 +602,11 @@ function createWhiteboardWindow() {
 
     const quality = Math.max(40, Math.min(98, Number(config.projector.jpegQuality) || 85));
     const jpg = outImg.toJPEG(quality);
-    if (jpg.length < 1000) return;
+    if (jpg.length < 1000) {
+      lastDropReason = `tiny jpeg (${jpg.length}B)`;
+      return;
+    }
+    lastDropReason = 'ok';
     if (!jpegFormatChecked && jpg.length > 0) {
       jpegFormatChecked = true;
       lastJpegInfo = checkJpegIsBaseline420(jpg);
@@ -608,8 +629,28 @@ function createWhiteboardWindow() {
     }
   };
 
+  triggerWhiteboardCapture = () => {
+    if (!whiteboardWin || whiteboardWin.isDestroyed()) return Promise.resolve();
+    return whiteboardWin.webContents.capturePage().then((img) => {
+      if (!img || img.isEmpty()) {
+        lastDropReason = 'capturePage returned empty';
+        if (streamer) streamer._log('[DIAG v2] capturePage returned empty image');
+        return;
+      }
+      const s = img.getSize();
+      if (streamer && !streamer._currentJpeg) {
+        streamer._log(`[DIAG v2] capturePage fallback got ${s.width}x${s.height}`);
+      }
+      processImage(img);
+    }).catch((err) => {
+      lastDropReason = `capturePage error: ${err.message}`;
+      if (streamer) streamer._log(`[DIAG v2] ${lastDropReason}`);
+    });
+  };
+
   whiteboardWin.webContents.setFrameRate(24);
   whiteboardWin.webContents.on('paint', (_event, _dirty, image) => {
+    paintEvents++;
     if (!image || image.isEmpty()) return;
     const now = Date.now();
     if (now - lastPaintAt < 45) {
@@ -1220,6 +1261,12 @@ app.whenReady().then(() => {
   streamer.on('log', (entry) => {
     pushControlEvent('control:projector-log', entry);
   });
+  streamer.on('firstRequest', () => {
+    if (!streamer._currentJpeg) {
+      streamer._log(`[DIAG v2] No whiteboard frame yet (paints=${paintEvents}, reason=${lastDropReason})`);
+      if (triggerWhiteboardCapture) triggerWhiteboardCapture();
+    }
+  });
 
   createWhiteboardWindow();
   if (!IS_SMOKE_TEST) {
@@ -1236,6 +1283,7 @@ app.whenReady().then(() => {
   if (!NO_PROJECTOR && config.projector.autoConnect) {
     streamer.start();
   }
+  streamer._log('Build v2: software OSR + HiDPI scaling enabled');
 
   if (IS_SMOKE_TEST) {
     runSmokeTest();

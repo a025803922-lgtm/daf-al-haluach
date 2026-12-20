@@ -25,6 +25,7 @@ const els = {
   stRecon: document.getElementById('st-recon'),
   stFps: document.getElementById('st-fps'),
   projLogs: document.getElementById('proj-logs'),
+  btnCopyLog: document.getElementById('btn-copy-log'),
   amIsolate: document.getElementById('am-isolate'),
   amDevice: document.getElementById('am-device'),
   amSens: document.getElementById('am-sens'),
@@ -492,6 +493,26 @@ api.onProjectorLog((line) => {
   lines.push(line);
   els.projLogs.textContent = lines.slice(-25).join('\n');
   els.projLogs.scrollTop = els.projLogs.scrollHeight;
+});
+
+els.btnCopyLog?.addEventListener('click', async () => {
+  const text = els.projLogs.textContent || '';
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+  els.btnCopyLog.textContent = t('copiedLogBtn');
+  setTimeout(() => {
+    els.btnCopyLog.textContent = t('copyLogBtn');
+  }, 1500);
 });
 
 api.onDevices((list) => {
