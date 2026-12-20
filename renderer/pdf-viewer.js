@@ -124,7 +124,42 @@ export class PdfViewer {
         const h = Math.hypot(item.transform[2], item.transform[3]) || Math.abs(item.height) || 12;
         const w = Math.abs(item.width || 0);
         if (w < 1 || h < 1) continue;
-        boxes.push({ x1: tx, y1: ty - h * 0.22, x2: tx + w, y2: ty + h * 1.05 });
+        const isHeb = /[\u0590-\u05FF]/.test(item.str);
+        const botFactor = isHeb ? 0.14 : 0.16;
+        const topFactor = isHeb ? 0.74 : 0.84;
+        boxes.push({
+          x1: tx,
+          y1: ty - h * botFactor,
+          x2: tx + w,
+          y2: ty + h * topFactor,
+          ty,
+          h,
+        });
+      }
+      // Clamp vertical bounds using neighboring lines so dense/tight-gap pages never bleed
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        let minDyAbove = Infinity;
+        let minDyBelow = Infinity;
+        for (let j = 0; j < boxes.length; j++) {
+          if (i === j) continue;
+          const o = boxes[j];
+          // Ignore tiny superscripts/footnotes and non-overlapping columns
+          if (o.h < b.h * 0.65) continue;
+          if (o.x2 <= b.x1 - b.h || o.x1 >= b.x2 + b.h) continue;
+          const dy = o.ty - b.ty;
+          if (dy >= b.h * 0.65 && dy <= b.h * 1.45 && dy < minDyAbove) {
+            minDyAbove = dy;
+          } else if (-dy >= b.h * 0.65 && -dy <= b.h * 1.45 && -dy < minDyBelow) {
+            minDyBelow = -dy;
+          }
+        }
+        if (minDyAbove < Infinity) {
+          b.y2 = Math.min(b.y2, b.ty + minDyAbove * 0.74);
+        }
+        if (minDyBelow < Infinity) {
+          b.y1 = Math.max(b.y1, b.ty - minDyBelow * 0.16);
+        }
       }
     } catch {}
     this.pageTextBoxes.set(pageNum, boxes);
@@ -141,7 +176,8 @@ export class PdfViewer {
     }
 
     const boxes = await this._getPageTextBoxes(pageNum);
-    const matched = [];
+    let matched = [];
+    const candidates = [];
     for (const b of boxes) {
       const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
       const bl = Math.min(vr[0], vr[2]);
@@ -152,28 +188,59 @@ export class PdfViewer {
         const l = Math.max(bl, vx1);
         const r = Math.min(br, vx2);
         if (r - l >= 4) {
-          matched.push({ l, t: bt, r, b: bb });
+          const overlapY = Math.min(bb, vy2) - Math.max(bt, vy1);
+          const minReqY = Math.min(bb - bt, vy2 - vy1) * 0.35;
+          const entry = { l, t: bt, r, b: bb, overlapY };
+          candidates.push(entry);
+          if (overlapY >= minReqY) {
+            matched.push(entry);
+          }
         }
+      }
+    }
+    if (matched.length === 0 && candidates.length > 0) {
+      let bestOverlap = 0;
+      for (const c of candidates) {
+        if (c.overlapY > bestOverlap) bestOverlap = c.overlapY;
+      }
+      if (bestOverlap > 0) {
+        const bestItem = candidates.find((c) => c.overlapY === bestOverlap);
+        const bestMidY = (bestItem.t + bestItem.b) / 2;
+        const bestH = bestItem.b - bestItem.t;
+        matched = candidates.filter(
+          (c) => c.overlapY >= bestOverlap * 0.75 && Math.abs((c.t + c.b) / 2 - bestMidY) < bestH * 0.6
+        );
       }
     }
 
     let finalViewRects = [];
     if (matched.length > 0) {
-      matched.sort((a, b) => (Math.abs(a.t - b.t) < 4 ? a.l - b.l : a.t - b.t));
+      matched.sort((a, b) => {
+        const midA = (a.t + a.b) / 2;
+        const midB = (b.t + b.b) / 2;
+        const minH = Math.min(a.b - a.t, b.b - b.t);
+        return Math.abs(midA - midB) < minH * 0.55 ? a.l - b.l : a.t - b.t;
+      });
       for (const rect of matched) {
         const prev = finalViewRects[finalViewRects.length - 1];
         if (prev) {
-          const minH = Math.min(prev.b - prev.t, rect.b - rect.t);
+          const prevH = prev.b - prev.t;
+          const rectH = rect.b - rect.t;
+          const minH = Math.min(prevH, rectH);
           const overlapY = Math.min(prev.b, rect.b) - Math.max(prev.t, rect.t);
-          if (overlapY >= minH * 0.5 && rect.l <= prev.r + 8) {
+          const gapTol = Math.max(12, minH * 1.15);
+          if (overlapY >= minH * 0.45 && rect.l <= prev.r + gapTol) {
             prev.l = Math.min(prev.l, rect.l);
             prev.r = Math.max(prev.r, rect.r);
-            prev.t = Math.min(prev.t, rect.t);
-            prev.b = Math.max(prev.b, rect.b);
+            // Do not let small superscripts/footnotes stretch the line box vertically
+            if (rectH >= prevH * 0.65) {
+              prev.t = Math.min(prev.t, rect.t);
+              prev.b = Math.max(prev.b, rect.b);
+            }
             continue;
           }
         }
-        finalViewRects.push({ ...rect });
+        finalViewRects.push({ l: rect.l, t: rect.t, r: rect.r, b: rect.b });
       }
     } else {
       let t = vy1;
