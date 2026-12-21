@@ -78,12 +78,16 @@
           </div>
           <div class="field-row">
             <label><span data-i18n="projQualityLabel">JPEG Quality</span>: <span id="proj-q-val">85</span></label>
-            <input id="proj-quality" type="range" min="50" max="95" step="5" value="85" />
+            <input id="proj-quality" type="range" min="50" max="100" step="1" value="85" />
           </div>
         </div>
         <label class="checkbox-row">
           <input id="proj-autoconnect" type="checkbox" checked />
           <span data-i18n="projAutoConnect">Keep connected automatically (permanent auto-reconnect)</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="proj-crisp-ink" type="checkbox" />
+          <span data-i18n="crispInkLabel">High-Contrast / Crisp Ink (darker, sharper text for scanned PDFs)</span>
         </label>
         <div class="btn-row">
           <button id="btn-save-proj" class="ctrl-btn ctrl-btn-primary" data-i18n="saveApply">Save & Apply</button>

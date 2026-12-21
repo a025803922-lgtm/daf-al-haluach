@@ -112,6 +112,7 @@ $ErrorActionPreference = 'Stop'
 $word = $null
 $doc = $null
 $ok = $false
+$beforePids = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
 try {
   $src = [string]$env:CP_SRC
   $dst = [string]$env:CP_DST
@@ -144,8 +145,21 @@ try {
 } catch {
   [Console]::Error.WriteLine($_.Exception.Message)
 } finally {
-  if ($doc) { try { $doc.Close($false) } catch {} }
-  if ($word) { try { $word.Quit($false) } catch {} }
+  if ($doc) {
+    try { $doc.Close(0) } catch {}
+    try { [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc) } catch {}
+  }
+  if ($word) {
+    try { $word.NormalTemplate.Saved = $true } catch {}
+    try { $word.Quit(0) } catch {}
+    try { [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) } catch {}
+  }
+  [GC]::Collect()
+  [GC]::WaitForPendingFinalizers()
+  Start-Sleep -Milliseconds 250
+  Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Where-Object {
+    ($beforePids -notcontains $_.Id) -and ($_.MainWindowHandle -eq 0)
+  } | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 if ($ok) { exit 0 } else { exit 1 }
 `;

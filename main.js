@@ -91,6 +91,7 @@ const DEFAULT_CONFIG = {
     libreOfficePath: '',
     recentFiles: [],
     restoreSession: true,
+    crispInk: false,
   },
   session: {
     tabs: [],
@@ -752,21 +753,21 @@ function createWhiteboardWindow() {
 
     let outImg = image;
     if (sz.width !== expectedW || sz.height !== expectedH) {
-      outImg = image.resize({ width: expectedW, height: expectedH, quality: 'good' });
+      outImg = image.resize({ width: expectedW, height: expectedH, quality: 'best' });
       const rsz = outImg.getSize();
       if (rsz.width !== expectedW || rsz.height !== expectedH) {
         outImg = nativeImage.createFromBitmap(image.toBitmap(), {
           width: sz.width,
           height: sz.height,
           scaleFactor: 1.0,
-        }).resize({ width: expectedW, height: expectedH, quality: 'good' });
+        }).resize({ width: expectedW, height: expectedH, quality: 'best' });
       }
     }
 
     const now = Date.now();
     lastPaintAt = now;
 
-    const quality = Math.max(40, Math.min(98, Number(config.projector.jpegQuality) || 85));
+    const quality = Math.max(40, Math.min(100, Number(config.projector.jpegQuality) || 85));
     const jpg = outImg.toJPEG(quality);
     if (jpg.length < 1000) {
       lastDropReason = `tiny jpeg (${jpg.length}B)`;

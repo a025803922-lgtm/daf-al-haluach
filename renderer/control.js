@@ -22,6 +22,7 @@ const els = {
   projQuality: document.getElementById('proj-quality'),
   projQVal: document.getElementById('proj-q-val'),
   projAuto: document.getElementById('proj-autoconnect'),
+  projCrispInk: document.getElementById('proj-crisp-ink'),
   stFrames: document.getElementById('st-frames'),
   stReqs: document.getElementById('st-reqs'),
   stRecon: document.getElementById('st-recon'),
@@ -146,6 +147,7 @@ function renderConfig() {
   els.projQuality.value = String(config.projector.jpegQuality || 85);
   els.projQVal.textContent = String(config.projector.jpegQuality || 85);
   els.projAuto.checked = config.projector.autoConnect !== false;
+  if (els.projCrispInk) els.projCrispInk.checked = Boolean(config.explorer?.crispInk);
 
   els.amIsolate.checked = Boolean(config.airmouse.isolate);
   els.isoState.textContent = config.airmouse.isolate ? t('isoOn') : t('isoOff');
@@ -290,6 +292,9 @@ els.projQuality.addEventListener('change', async () => {
 });
 els.projAuto.addEventListener('change', async () => {
   config = await api.saveConfig({ projector: { autoConnect: els.projAuto.checked } });
+});
+els.projCrispInk?.addEventListener('change', async () => {
+  config = await api.saveConfig({ explorer: { crispInk: els.projCrispInk.checked } });
 });
 els.projRes.addEventListener('change', async () => {
   const [w, h] = els.projRes.value.split('x').map(Number);

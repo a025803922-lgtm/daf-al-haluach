@@ -506,8 +506,10 @@ export class PdfViewer {
     if (firstCanvas && firstCanvas.width > 0 && firstCanvas.height > 0) {
       try {
         const ctx = firstCanvas.getContext('2d');
-        const img = ctx.getImageData(0, 0, Math.min(firstCanvas.width, 400), Math.min(firstCanvas.height, 400)).data;
-        for (let i = 0; i < img.length; i += 16) {
+        const sw = Math.min(firstCanvas.width, 1600);
+        const sh = Math.min(firstCanvas.height, 1200);
+        const img = ctx.getImageData(0, 0, sw, sh).data;
+        for (let i = 0; i < img.length; i += 256) {
           if (img[i] < 245 || img[i + 1] < 245 || img[i + 2] < 245) nonWhitePixels++;
         }
       } catch {}
@@ -732,7 +734,7 @@ export class PdfViewer {
       const page = await this.pdfDoc.getPage(pageNum);
       if (token !== this.renderToken) return;
       const vp = page.getViewport({ scale: this.zoom, rotation: this.rotation });
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.max(2, Math.min(2.5, window.devicePixelRatio || 1));
 
       const maxDim = 6000;
       const maxPixels = 20000000;

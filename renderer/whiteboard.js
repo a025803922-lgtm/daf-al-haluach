@@ -169,6 +169,7 @@ function applyLanguageAndTheme() {
   document.body.classList.toggle('theme-light', config.explorer.theme === 'light');
   document.body.classList.toggle('theme-dark', config.explorer.theme !== 'light');
   document.body.classList.toggle('tile-xl', config.explorer.tileSize === 'xl');
+  document.body.classList.toggle('crisp-ink', Boolean(config.explorer.crispInk));
 
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n);
@@ -975,6 +976,7 @@ function openQuickMenu() {
           { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
           { label: `🔦 ${spotlightOn ? t('spotlightOn') : t('spotlightOff')}`, action: () => setSpotlight(!spotlightOn) },
           ...(spotlightOn ? [{ label: `↕ ${t('spotlightSize')}`, action: () => cycleSpotlightSize() }] : []),
+          { label: `◐ ${config?.explorer?.crispInk ? t('crispInkOn') : t('crispInkOff')}`, action: () => toggleCrispInk() },
         ] : []),
         { label: `🔴 ${laserOn ? t('laserOn') : t('laserOff')}`, action: () => setLaser(!laserOn) },
         { label: isFrozen ? `❄ ${t('unfreezeScreen')}` : `❄ ${t('freezeScreen')}`, action: () => toggleFreeze() },
@@ -1158,6 +1160,13 @@ async function toggleFreeze() {
   }
 }
 
+async function toggleCrispInk() {
+  const next = !Boolean(config?.explorer?.crispInk);
+  config = await api.saveConfig({ explorer: { crispInk: next } });
+  applyLanguageAndTheme();
+  showToast(next ? t('crispInkOn') : t('crispInkOff'), 1100);
+}
+
 function refreshCurrent() {
   if (currentPath) openFolder(currentPath, false);
   else goHome(false);
@@ -1260,6 +1269,9 @@ async function handleAction(type, payload = {}) {
       break;
     case 'toggle-freeze':
       toggleFreeze();
+      break;
+    case 'toggle-crisp-ink':
+      toggleCrispInk();
       break;
     case 'undo-highlight':
       if (mode === 'pdf') {

@@ -708,6 +708,10 @@ body.theme-light .viewer-view {
   display: block;
 }
 
+body.crisp-ink .pdf-page-slot canvas {
+  filter: contrast(1.28) brightness(1.03);
+}
+
 .pdf-highlight-layer {
   position: absolute;
   inset: 0;
