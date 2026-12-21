@@ -6,16 +6,20 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 
 const { PwLinkStreamer, checkJpegIsBaseline420 } = require('./pwlink-streamer');
-const fsService = require('./fs-service');
-const { convertWordToPdf, detectEngines } = require('./doc-converter');
 const updater = require('./updater');
 const configStore = require('./config-store');
+const { registerFileIPC } = require('./ipc-files');
+const { registerUpdaterIPC } = require('./ipc-updater');
 const { DEFAULT_CONFIG, deepMerge } = configStore;
 const { registerAppProtocol } = require('./app-protocol');
 const { getStartupStatus, setStartupEnabled } = require('./startup');
 
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 const NO_PROJECTOR = process.argv.includes('--no-projector');
+// Smoke tests run on a throwaway profile so saved settings/recent files can't change the layout.
+if (IS_SMOKE_TEST) {
+  app.setPath('userData', path.join(require('os').tmpdir(), 'cp-smoke-' + Date.now()));
+}
 const APP_VERSION = require('./package.json').version || '1.0.0';
 const { RENDERER_DIR, PDFJS_DIR, ASSETS_DIR, SAMPLE_DIR, BRIDGE_EXE, ICON_PNG, ICON_ICO } = require('./paths');
 
@@ -801,6 +805,21 @@ function toggleAirMouseIsolation() {
 }
 
 function registerIPC() {
+  registerFileIPC({
+    getConfig: () => config,
+    getAnnotations: () => annotationsMap,
+    saveAnnotations,
+  });
+  registerUpdaterIPC({
+    getConfig: () => config,
+    saveConfig,
+    pushControlEvent,
+    isBridgeRunning: () => !!bridgeProc,
+    startAirMouseBridge,
+    stopAirMouseBridge,
+    setQuitting: () => { isQuitting = true; },
+  });
+
   ipcMain.handle('config:get', () => config);
   ipcMain.handle('config:save', (_e, patch) => {
     const prevW = config.projector.width;
@@ -847,36 +866,6 @@ function registerIPC() {
     return config;
   });
 
-  ipcMain.handle('fs:getHomeData', async () => {
-    const [drives, quickFolders] = await Promise.all([
-      fsService.getDrives(),
-      fsService.getQuickFolders(SAMPLE_DIR),
-    ]);
-    return {
-      drives,
-      quickFolders,
-      pinnedFolders: config.explorer.pinnedFolders || [],
-      networkShares: config.explorer.networkShares || [],
-      recentFiles: (config.explorer.recentFiles || []).filter((r) => r && r.path && fs.existsSync(r.path)).slice(0, 6),
-      sampleDir: SAMPLE_DIR,
-    };
-  });
-
-  ipcMain.handle('annotations:get', (_e, filePath) => {
-    const k = String(filePath || '').trim().toLowerCase();
-    return k && Array.isArray(annotationsMap[k]) ? annotationsMap[k] : [];
-  });
-  ipcMain.handle('annotations:save', (_e, filePath, list) => {
-    const k = String(filePath || '').trim().toLowerCase();
-    if (!k) return false;
-    if (!Array.isArray(list) || list.length === 0) {
-      delete annotationsMap[k];
-    } else {
-      annotationsMap[k] = list;
-    }
-    saveAnnotations();
-    return true;
-  });
   ipcMain.handle('projector:getFrozen', () => projectorFrozen);
   ipcMain.handle('projector:setFrozen', (_e, enable) => {
     setProjectorFrozen(enable);
@@ -889,33 +878,6 @@ function registerIPC() {
     locked: isPcLocked,
     preventSleepActive: sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId),
   }));
-
-  ipcMain.handle('fs:listDir', async (_e, dirPath) => fsService.listDirectory(dirPath));
-  ipcMain.handle('fs:validatePath', async (_e, targetPath) => fsService.validatePath(targetPath));
-  ipcMain.handle('fs:readFileBytes', async (_e, filePath) => {
-    const data = await fs.promises.readFile(filePath);
-    return new Uint8Array(data);
-  });
-  ipcMain.handle('fs:openWordAsPdf', async (_e, filePath) => {
-    const cacheDir = path.join(app.getPath('userData'), 'converted-pdfs');
-    const preferredEngine = config.explorer.wordEngine || 'auto';
-    const customLoPath = config.explorer.libreOfficePath || '';
-    const result = await convertWordToPdf(filePath, cacheDir, async (html) => {
-      const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
-      try {
-        await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-        return await win.webContents.printToPDF({ pageSize: 'A4', printBackground: true });
-      } finally {
-        win.destroy();
-      }
-    }, preferredEngine, customLoPath);
-    const data = await fs.promises.readFile(result.pdfPath);
-    return {
-      bytes: new Uint8Array(data),
-      cached: result.cached,
-      engine: result.engine,
-    };
-  });
 
   ipcMain.handle('projector:getStatus', () => (streamer ? streamer.getStatus() : { status: 'stopped', connected: false, stats: {}, logs: [] }));
   ipcMain.handle('projector:reconnectNow', () => {
@@ -978,74 +940,6 @@ function registerIPC() {
     pushWhiteboardEvent('whiteboard:airmouse-action', action);
   });
 
-  ipcMain.handle('word:detectEngines', async () => detectEngines(config.explorer.libreOfficePath || ''));
-  ipcMain.handle('word:clearCache', async () => {
-    const cacheDir = path.join(app.getPath('userData'), 'converted-pdfs');
-    try {
-      await fs.promises.rm(cacheDir, { recursive: true, force: true });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err.message };
-    }
-  });
-  ipcMain.handle('updater:check', async (_e, overrideRepo) => {
-    try {
-      const repo = (overrideRepo || config.updater.repo || updater.DEFAULT_REPO).trim();
-      const branch = config.updater.branch || updater.DEFAULT_BRANCH;
-      const res = await updater.checkForUpdates({
-        repo,
-        branch,
-        currentSha: config.updater.lastInstalledSha || '',
-      });
-      pushControlEvent('control:update-status', res);
-      return res;
-    } catch (err) {
-      return { ok: false, error: err.message };
-    }
-  });
-  ipcMain.handle('updater:install', async (_e, overrideRepo) => {
-    let stoppedBridge = false;
-    try {
-      const repo = (overrideRepo || config.updater.repo || updater.DEFAULT_REPO).trim();
-      const branch = config.updater.branch || updater.DEFAULT_BRANCH;
-      const check = await updater.checkForUpdates({
-        repo,
-        branch,
-        currentSha: config.updater.lastInstalledSha || '',
-      });
-      const { tempDir, extractedRoot } = await updater.downloadAndExtractUpdate({ repo, branch });
-      if (bridgeProc) {
-        stopAirMouseBridge();
-        stoppedBridge = true;
-        await new Promise((r) => setTimeout(r, 350));
-      }
-      const applyRes = await updater.applyExtractedUpdate({
-        extractedRoot,
-        targetDir: __dirname,
-        tempDir,
-      });
-      config.updater.repo = repo;
-      config.updater.lastInstalledSha = check.latestSha || '';
-      saveConfig();
-      setTimeout(() => {
-        isQuitting = true;
-        delete process.env.ELECTRON_RUN_AS_NODE;
-        app.relaunch();
-        app.exit(0);
-      }, 400);
-      return {
-        ok: true,
-        shortSha: check.shortSha,
-        copiedCount: applyRes.copiedCount,
-        failedFiles: applyRes.failedFiles,
-      };
-    } catch (err) {
-      if (stoppedBridge && !bridgeProc) {
-        startAirMouseBridge();
-      }
-      return { ok: false, error: err.message };
-    }
-  });
   ipcMain.handle('system:getVersion', () => APP_VERSION);
   ipcMain.handle('system:browseExe', async () => {
     const res = await dialog.showOpenDialog(controlWin, {
