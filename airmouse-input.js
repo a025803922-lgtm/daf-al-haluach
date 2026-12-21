@@ -31,14 +31,54 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
   }
 
   const airMouseDebugLines = [];
+  let debugFlushTimer = null;
   function logAirMouseDebug(obj) {
     try {
       const line = `[${new Date().toISOString()}] ${JSON.stringify(obj)}`;
       airMouseDebugLines.push(line);
       if (airMouseDebugLines.length > 80) airMouseDebugLines.shift();
-      const logPath = path.join(app.getPath('userData'), 'airmouse-debug.log');
-      fs.writeFileSync(logPath, airMouseDebugLines.join('\n') + '\n', 'utf8');
+      if (!debugFlushTimer) {
+        debugFlushTimer = setTimeout(() => {
+          debugFlushTimer = null;
+          try {
+            const logPath = path.join(app.getPath('userData'), 'airmouse-debug.log');
+            fs.promises.writeFile(logPath, airMouseDebugLines.join('\n') + '\n', 'utf8').catch(() => {});
+          } catch {}
+        }, 500);
+        if (debugFlushTimer.unref) debugFlushTimer.unref();
+      }
     } catch {}
+  }
+
+  let lastMoveDispatchedAt = 0;
+  let pendingMove = null;
+  let pendingMoveTimer = null;
+
+  function dispatchMove(x, y) {
+    lastMoveDispatchedAt = Date.now();
+    if (wb()) {
+      wb().webContents.sendInputEvent({ type: 'mouseMove', x, y });
+      pushWhiteboardEvent('whiteboard:cursor', { x, y });
+    }
+  }
+
+  function cancelPendingMove() {
+    if (pendingMoveTimer) {
+      clearTimeout(pendingMoveTimer);
+      pendingMoveTimer = null;
+    }
+    pendingMove = null;
+  }
+
+  function flushPendingMove() {
+    if (pendingMoveTimer) {
+      clearTimeout(pendingMoveTimer);
+      pendingMoveTimer = null;
+    }
+    if (!pendingMove) return;
+    const { x, y } = pendingMove;
+    pendingMove = null;
+    dispatchMove(x, y);
   }
 
   let airMousePenSuppressUntil = 0;
@@ -87,9 +127,20 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
     }
     if (msg.type === 'move') {
       lastCursor = { x: msg.x, y: msg.y };
-      if (wb()) {
-        wb().webContents.sendInputEvent({ type: 'mouseMove', x: msg.x, y: msg.y });
-        pushWhiteboardEvent('whiteboard:cursor', lastCursor);
+      const now = Date.now();
+      const elapsed = now - lastMoveDispatchedAt;
+      if (elapsed >= 32) {
+        cancelPendingMove();
+        dispatchMove(msg.x, msg.y);
+      } else {
+        pendingMove = { x: msg.x, y: msg.y };
+        if (!pendingMoveTimer) {
+          pendingMoveTimer = setTimeout(() => {
+            pendingMoveTimer = null;
+            flushPendingMove();
+          }, Math.max(4, 32 - elapsed));
+          if (pendingMoveTimer.unref) pendingMoveTimer.unref();
+        }
       }
       return;
     }
@@ -98,6 +149,7 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
       if (msg.button === 'left' && Date.now() < airMousePenSuppressUntil) {
         return; // Suppress synthetic click emitted by presenter Ctrl+P/Ctrl+U pen button
       }
+      cancelPendingMove();
       lastCursor = { x: msg.x, y: msg.y };
       if (msg.down) {
         pushControlEvent('control:airmouse-event', {
@@ -139,6 +191,7 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
       return;
     }
     if (msg.type === 'wheel') {
+      flushPendingMove();
       pushControlEvent('control:airmouse-event', {
         event: 'wheel',
         delta: msg.delta,
@@ -154,6 +207,7 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
       return;
     }
     if (msg.type === 'hwheel') {
+      flushPendingMove();
       pushControlEvent('control:airmouse-event', {
         event: 'hwheel',
         delta: msg.delta,
@@ -249,6 +303,7 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
         dispatchExtraButton();
       } else if (vk === 13) {
         // AirMouse OK/Enter clicks at current cursor
+        flushPendingMove();
         if (wb()) {
           wb().webContents.sendInputEvent({
             type: 'mouseDown', x: lastCursor.x, y: lastCursor.y, button: 'left', clickCount: 1,

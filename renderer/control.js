@@ -105,17 +105,61 @@ function mapPreviewCoords(e) {
   return { x: Math.round(rx * (w - 1)), y: Math.round(ry * (h - 1)) };
 }
 
+let lastMoveSentAt = 0;
+let lastSentX = -1;
+let lastSentY = -1;
+let pendingPreviewMove = null;
+let previewMoveTimer = null;
+
+function flushPreviewMove() {
+  if (previewMoveTimer) {
+    clearTimeout(previewMoveTimer);
+    previewMoveTimer = null;
+  }
+  if (!pendingPreviewMove) return;
+  const { x, y } = pendingPreviewMove;
+  pendingPreviewMove = null;
+  if (x === lastSentX && y === lastSentY) return;
+  lastSentX = x;
+  lastSentY = y;
+  lastMoveSentAt = performance.now();
+  api.sendPreviewInput({ type: 'mouseMove', x, y });
+}
+
 els.previewImg.addEventListener('mousemove', (e) => {
   const { x, y } = mapPreviewCoords(e);
-  api.sendPreviewInput({ type: 'mouseMove', x, y });
+  if (x === lastSentX && y === lastSentY && !pendingPreviewMove) return;
+  pendingPreviewMove = { x, y };
+  const elapsed = performance.now() - lastMoveSentAt;
+  if (elapsed >= 33) {
+    flushPreviewMove();
+  } else if (!previewMoveTimer) {
+    previewMoveTimer = setTimeout(flushPreviewMove, Math.max(4, Math.ceil(33 - elapsed)));
+  }
 });
 els.previewImg.addEventListener('mousedown', (e) => {
+  if (previewMoveTimer) {
+    clearTimeout(previewMoveTimer);
+    previewMoveTimer = null;
+  }
+  pendingPreviewMove = null;
   const { x, y } = mapPreviewCoords(e);
+  lastSentX = x;
+  lastSentY = y;
+  lastMoveSentAt = performance.now();
   const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
   api.sendPreviewInput({ type: 'mouseDown', x, y, button });
 });
 els.previewImg.addEventListener('mouseup', (e) => {
+  if (previewMoveTimer) {
+    clearTimeout(previewMoveTimer);
+    previewMoveTimer = null;
+  }
+  pendingPreviewMove = null;
   const { x, y } = mapPreviewCoords(e);
+  lastSentX = x;
+  lastSentY = y;
+  lastMoveSentAt = performance.now();
   const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
   api.sendPreviewInput({ type: 'mouseUp', x, y, button });
 });
@@ -260,6 +304,7 @@ function escapeHtml(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+let lastLogsText = '';
 function renderProjectorStatus(st) {
   if (!st) return;
   els.headerDot.className = `brand-dot ${st.status}`;
@@ -274,8 +319,12 @@ function renderProjectorStatus(st) {
   const baseMeta = `${st.width || 1280}×${st.height || 800}${qPart}${inkPart} · ${st.stats?.fps ?? 0} FPS`;
   els.previewMeta.textContent = isFrozen ? `${baseMeta} · ${t('frozenBadge')}` : baseMeta;
   if (Array.isArray(st.logs)) {
-    els.projLogs.textContent = st.logs.slice(-25).join('\n');
-    els.projLogs.scrollTop = els.projLogs.scrollHeight;
+    const nextText = st.logs.slice(-25).join('\n');
+    if (nextText !== lastLogsText) {
+      lastLogsText = nextText;
+      els.projLogs.textContent = nextText;
+      els.projLogs.scrollTop = els.projLogs.scrollHeight;
+    }
   }
 }
 
@@ -524,9 +573,39 @@ if (api.onUpdateStatus) {
 }
 
 // Events
-api.onPreviewFrame((b64) => {
+let activePreviewUrl = null;
+let pendingPreviewUrl = null;
+
+api.onPreviewFrame((payload) => {
+  if (!payload) return;
   els.previewPlaceholder.style.display = 'none';
-  els.previewImg.src = `data:image/jpeg;base64,${b64}`;
+  if (typeof payload === 'string') {
+    if (pendingPreviewUrl) {
+      URL.revokeObjectURL(pendingPreviewUrl);
+      pendingPreviewUrl = null;
+    }
+    if (activePreviewUrl) {
+      URL.revokeObjectURL(activePreviewUrl);
+      activePreviewUrl = null;
+    }
+    els.previewImg.src = `data:image/jpeg;base64,${payload}`;
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([payload], { type: 'image/jpeg' }));
+  if (pendingPreviewUrl) {
+    URL.revokeObjectURL(pendingPreviewUrl);
+  }
+  pendingPreviewUrl = url;
+  const finish = () => {
+    if (activePreviewUrl && activePreviewUrl !== url) {
+      URL.revokeObjectURL(activePreviewUrl);
+    }
+    activePreviewUrl = url;
+    if (pendingPreviewUrl === url) pendingPreviewUrl = null;
+  };
+  els.previewImg.onload = finish;
+  els.previewImg.onerror = finish;
+  els.previewImg.src = url;
 });
 
 api.onProjectorStatus((st) => renderProjectorStatus(st));

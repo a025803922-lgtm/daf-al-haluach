@@ -541,19 +541,21 @@ export class PdfViewer {
     });
   }
 
-  getState() {
+  getState({ includePixels = false } = {}) {
     let nonWhitePixels = 0;
-    const firstCanvas = this.pagesEl.querySelector('canvas');
-    if (firstCanvas && firstCanvas.width > 0 && firstCanvas.height > 0) {
-      try {
-        const ctx = firstCanvas.getContext('2d');
-        const sw = Math.min(firstCanvas.width, 1600);
-        const sh = Math.min(firstCanvas.height, 1200);
-        const img = ctx.getImageData(0, 0, sw, sh).data;
-        for (let i = 0; i < img.length; i += 256) {
-          if (img[i] < 245 || img[i + 1] < 245 || img[i + 2] < 245) nonWhitePixels++;
-        }
-      } catch {}
+    if (includePixels) {
+      const firstCanvas = this.pagesEl.querySelector('canvas');
+      if (firstCanvas && firstCanvas.width > 0 && firstCanvas.height > 0) {
+        try {
+          const ctx = firstCanvas.getContext('2d');
+          const sw = Math.min(firstCanvas.width, 1600);
+          const sh = Math.min(firstCanvas.height, 1200);
+          const img = ctx.getImageData(0, 0, sw, sh).data;
+          for (let i = 0; i < img.length; i += 256) {
+            if (img[i] < 245 || img[i + 1] < 245 || img[i + 2] < 245) nonWhitePixels++;
+          }
+        } catch {}
+      }
     }
     return {
       filePath: this.filePath,
@@ -792,7 +794,7 @@ export class PdfViewer {
       canvas.style.width = `${Math.round(vp.width)}px`;
       canvas.style.height = `${Math.round(vp.height)}px`;
 
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       ctx.scale(renderScale, renderScale);
 
       await page.render({ canvasContext: ctx, viewport: vp }).promise;

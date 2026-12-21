@@ -28,7 +28,6 @@ const INVOKE = {
   refreshAirMouseDevices: 'airmouse:refreshDevices',
   setAirMouseCaptureMode: 'airmouse:setCaptureMode',
   toggleAirMouseIsolation: 'airmouse:toggleIsolation',
-  sendPreviewInput: 'preview:input',
   sendWhiteboardAction: 'whiteboard:sendAction',
   getAppVersion: 'system:getVersion',
   isSmokeTest: 'system:isSmokeTest',
@@ -39,6 +38,11 @@ const INVOKE = {
   getStartupStatus: 'system:getStartupStatus',
   setStartup: 'system:setStartup',
   exitApp: 'system:exitApp',
+};
+
+// Renderer API name -> fire-and-forget IPC channel (no round-trip reply needed).
+const SEND = {
+  sendPreviewInput: 'preview:input',
 };
 
 // Renderer API name -> channel pushed from main (returns an unsubscribe function).
@@ -68,6 +72,9 @@ function subscribe(channel, handler) {
 const api = {};
 for (const [name, channel] of Object.entries(INVOKE)) {
   api[name] = (...args) => ipcRenderer.invoke(channel, ...args);
+}
+for (const [name, channel] of Object.entries(SEND)) {
+  api[name] = (...args) => ipcRenderer.send(channel, ...args);
 }
 for (const [name, channel] of Object.entries(EVENTS)) {
   api[name] = (cb) => subscribe(channel, cb);

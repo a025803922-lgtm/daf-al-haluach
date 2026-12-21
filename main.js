@@ -59,7 +59,9 @@ let controlWin = null;
 let streamer = null;
 let lastPaintAt = 0;
 let lastPreviewAt = 0;
-let lastPreviewBase64 = '';
+let pendingPaintImage = null;
+let adaptiveQuality = null;
+let lastBridgeSetPosAt = 0;
 let paintEvents = 0;
 let lastDropReason = 'waiting for first paint';
 let triggerWhiteboardCapture = null;
@@ -170,6 +172,11 @@ function pushWhiteboardEvent(channel, payload) {
   }
 }
 
+function pushPreviewFrame(jpg) {
+  if (!jpg || !controlWin || controlWin.isDestroyed() || !controlWin.isVisible() || controlWin.isMinimized()) return;
+  controlWin.webContents.send('control:preview-frame', new Uint8Array(jpg.buffer, jpg.byteOffset, jpg.byteLength));
+}
+
 function createWhiteboardWindow() {
   const w = Number(config.projector.width) || 1280;
   const h = Number(config.projector.height) || 800;
@@ -246,11 +253,27 @@ function createWhiteboardWindow() {
 
     const quality = Math.max(40, Math.min(100, Number(config.projector.jpegQuality) || 85));
     const MAX_SAFE_JPEG_BYTES = 240 * 1024;
-    let q = quality;
+    let q = adaptiveQuality !== null ? Math.min(quality, adaptiveQuality) : quality;
+    const startQ = q;
     let jpg = outImg.toJPEG(q);
+    let steppedDown = false;
     while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 65) {
       q = Math.max(65, q - 7);
       jpg = outImg.toJPEG(q);
+      steppedDown = true;
+    }
+    if (startQ < quality || steppedDown) {
+      if (jpg.length > MAX_SAFE_JPEG_BYTES || steppedDown) {
+        adaptiveQuality = q;
+      } else if (jpg.length < 110 * 1024) {
+        adaptiveQuality = quality;
+      } else if (jpg.length < 170 * 1024) {
+        adaptiveQuality = Math.min(quality, q + 7);
+      } else {
+        adaptiveQuality = q;
+      }
+    } else {
+      adaptiveQuality = null;
     }
     if (jpg.length < 1000) {
       lastDropReason = `tiny jpeg (${jpg.length}B)`;
@@ -274,11 +297,10 @@ function createWhiteboardWindow() {
       streamer.stats.lastJpegBytes = jpg.length;
     }
 
-    if (!lastPreviewBase64 || now - lastPreviewAt >= 120) {
-      lastPreviewAt = now;
-      lastPreviewBase64 = jpg.toString('base64');
-      if (controlWin && !controlWin.isDestroyed() && controlWin.isVisible()) {
-        controlWin.webContents.send('control:preview-frame', lastPreviewBase64);
+    if (now - lastPreviewAt >= 150) {
+      if (controlWin && !controlWin.isDestroyed() && controlWin.isVisible() && !controlWin.isMinimized()) {
+        lastPreviewAt = now;
+        pushPreviewFrame(jpg);
       }
     }
   };
@@ -302,22 +324,27 @@ function createWhiteboardWindow() {
     });
   };
 
-  whiteboardWin.webContents.setFrameRate(24);
+  whiteboardWin.webContents.setFrameRate(15);
   whiteboardWin.webContents.on('paint', (_event, _dirty, image) => {
     paintEvents++;
     if (!image || image.isEmpty()) return;
     const now = Date.now();
-    if (now - lastPaintAt < 45) {
+    const elapsed = now - lastPaintAt;
+    if (elapsed < 65) {
+      pendingPaintImage = image;
       if (!pendingCaptureTimer) {
         pendingCaptureTimer = setTimeout(() => {
           pendingCaptureTimer = null;
-          if (whiteboardWin && !whiteboardWin.isDestroyed()) {
-            whiteboardWin.webContents.capturePage().then(processImage).catch(() => {});
+          const img = pendingPaintImage;
+          pendingPaintImage = null;
+          if (img && whiteboardWin && !whiteboardWin.isDestroyed()) {
+            processImage(img);
           }
-        }, 60);
+        }, Math.max(10, 65 - elapsed));
       }
       return;
     }
+    pendingPaintImage = null;
     if (pendingCaptureTimer) {
       clearTimeout(pendingCaptureTimer);
       pendingCaptureTimer = null;
@@ -365,9 +392,13 @@ function createControlWindow() {
   });
 
   controlWin.webContents.on('did-finish-load', () => {
-    if (lastPreviewBase64 && controlWin && !controlWin.isDestroyed()) {
-      controlWin.webContents.send('control:preview-frame', lastPreviewBase64);
-    }
+    if (lastLiveJpeg) pushPreviewFrame(lastLiveJpeg);
+  });
+  controlWin.on('show', () => {
+    if (lastLiveJpeg) pushPreviewFrame(lastLiveJpeg);
+  });
+  controlWin.on('restore', () => {
+    if (lastLiveJpeg) pushPreviewFrame(lastLiveJpeg);
   });
 
   controlWin.loadURL('app://local/control.html');
@@ -413,6 +444,9 @@ function registerIPC() {
       } else if (!config.projector.autoConnect) {
         streamer.stop();
       }
+    }
+    if (config.projector.jpegQuality !== prevQ || config.projector.width !== prevW || config.projector.height !== prevH || config.explorer.inkDarkness !== prevInk) {
+      adaptiveQuality = null;
     }
     if (whiteboardWin && !whiteboardWin.isDestroyed() && (config.projector.width !== prevW || config.projector.height !== prevH)) {
       whiteboardWin.setContentSize(Number(config.projector.width) || 1280, Number(config.projector.height) || 800);
@@ -487,16 +521,22 @@ function registerIPC() {
   });
 
   // Preview interactions from Control Window (using normal PC mouse)
-  ipcMain.handle('preview:input', (_e, ev) => {
-    if (!whiteboardWin || whiteboardWin.isDestroyed()) return;
+  ipcMain.on('preview:input', (_e, ev) => {
+    if (!whiteboardWin || whiteboardWin.isDestroyed() || !ev) return;
     const x = Math.max(0, Math.min((config.projector.width || 1280) - 1, Math.round(ev.x)));
     const y = Math.max(0, Math.min((config.projector.height || 800) - 1, Math.round(ev.y)));
     if (ev.type === 'mouseMove') {
       airInput.setLastCursor({ x, y });
       whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x, y });
       pushWhiteboardEvent('whiteboard:cursor', airInput.getLastCursor());
-      bridge.send({ cmd: 'setPos', x, y });
+      const now = Date.now();
+      if (now - lastBridgeSetPosAt >= 100) {
+        lastBridgeSetPosAt = now;
+        bridge.send({ cmd: 'setPos', x, y });
+      }
     } else if (ev.type === 'mouseDown' || ev.type === 'mouseUp') {
+      lastBridgeSetPosAt = Date.now();
+      bridge.send({ cmd: 'setPos', x, y });
       if (ev.button === 'right') {
         if (ev.type === 'mouseUp') {
           pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'right-click', x, y });

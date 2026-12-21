@@ -145,4 +145,33 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
   t.air.handleBridgeMessage(key(13));
 }
 
-console.log('AIRMOUSE INPUT TESTS PASSED!');
+// rapid move messages coalesce (leading + trailing edge); button cancels pending move
+(async () => {
+  const t = setup();
+  t.air.handleBridgeMessage({ type: 'move', x: 10, y: 10 });
+  t.air.handleBridgeMessage({ type: 'move', x: 20, y: 20 });
+  t.air.handleBridgeMessage({ type: 'move', x: 30, y: 30 });
+  assert.deepStrictEqual(t.inputEvents, [{ type: 'mouseMove', x: 10, y: 10 }]);
+  assert.deepStrictEqual(t.air.getLastCursor(), { x: 30, y: 30 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepStrictEqual(t.inputEvents, [
+    { type: 'mouseMove', x: 10, y: 10 },
+    { type: 'mouseMove', x: 30, y: 30 },
+  ]);
+
+  const t2 = setup();
+  t2.air.handleBridgeMessage({ type: 'move', x: 1, y: 1 });
+  t2.air.handleBridgeMessage({ type: 'move', x: 2, y: 2 });
+  t2.air.handleBridgeMessage({ type: 'button', button: 'left', down: true, x: 50, y: 60 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepStrictEqual(t2.inputEvents, [
+    { type: 'mouseMove', x: 1, y: 1 },
+    { type: 'mouseMove', x: 50, y: 60 },
+    { type: 'mouseDown', x: 50, y: 60, button: 'left', clickCount: 1 },
+  ]);
+
+  console.log('AIRMOUSE INPUT TESTS PASSED!');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

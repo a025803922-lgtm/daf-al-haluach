@@ -1298,16 +1298,27 @@ els.fsRestoreTab.addEventListener('click', () => setPureFullscreen(false));
 document.getElementById('quick-menu-close').addEventListener('click', closeQuickMenu);
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-// Virtual AirMouse cursor updates
+// Virtual AirMouse cursor updates (coalesced per animation frame)
+let pendingCursor = null;
+let cursorRaf = 0;
+
 api.onCursor(({ x, y }) => {
-  els.cursor.style.transform = `translate(${x}px, ${y}px)`;
-  if (overlays.spotlightOn) overlays.updateSpotlightPos(y);
-  if (overlays.laserOn) overlays.pushLaserTrail(x, y);
-  if (pureFullscreen) {
-    const winW = window.innerWidth || 1280;
-    if (x >= winW - 22) els.fsRestoreTab.classList.remove('hidden');
-    else if (x < winW - 110) els.fsRestoreTab.classList.add('hidden');
-  }
+  pendingCursor = { x, y };
+  if (cursorRaf) return;
+  cursorRaf = requestAnimationFrame(() => {
+    cursorRaf = 0;
+    if (!pendingCursor) return;
+    const { x: cx, y: cy } = pendingCursor;
+    pendingCursor = null;
+    els.cursor.style.transform = `translate(${cx}px, ${cy}px)`;
+    if (overlays.spotlightOn) overlays.updateSpotlightPos(cy);
+    if (overlays.laserOn) overlays.pushLaserTrail(cx, cy);
+    if (pureFullscreen) {
+      const winW = window.innerWidth || 1280;
+      if (cx >= winW - 22) els.fsRestoreTab.classList.remove('hidden');
+      else if (cx < winW - 110) els.fsRestoreTab.classList.add('hidden');
+    }
+  });
 });
 
 api.onCursorClick(({ down }) => {
@@ -1359,7 +1370,7 @@ window.__wbTest = {
     frozen: isFrozen,
     letterJumpCount: els.letterJumpBar ? els.letterJumpBar.querySelectorAll('.letter-btn').length : 0,
     homeBtnText: document.getElementById('btn-home').textContent.trim(),
-    ...pdfViewer.getState(),
+    ...pdfViewer.getState({ includePixels: true }),
   }),
 };
 
