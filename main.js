@@ -36,6 +36,10 @@ protocol.registerSchemesAsPrivileged([
 
 // Software output device ensures offscreen rendering works reliably on headless/cupboard PCs and RDP sessions
 app.disableHardwareAcceleration();
+// Render offscreen whiteboard at exact 1:1 native pixels (prevents 125% HiDPI fractional softening on Hebrew text)
+if (!process.argv.some((a) => a.startsWith('--force-device-scale-factor'))) {
+  app.commandLine.appendSwitch('force-device-scale-factor', '1');
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -91,7 +95,7 @@ const DEFAULT_CONFIG = {
     libreOfficePath: '',
     recentFiles: [],
     restoreSession: true,
-    crispInk: false,
+    inkDarkness: 35,
   },
   session: {
     tabs: [],
@@ -768,7 +772,13 @@ function createWhiteboardWindow() {
     lastPaintAt = now;
 
     const quality = Math.max(40, Math.min(100, Number(config.projector.jpegQuality) || 85));
-    const jpg = outImg.toJPEG(quality);
+    const MAX_SAFE_JPEG_BYTES = 240 * 1024;
+    let q = quality;
+    let jpg = outImg.toJPEG(q);
+    while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 65) {
+      q = Math.max(65, q - 7);
+      jpg = outImg.toJPEG(q);
+    }
     if (jpg.length < 1000) {
       lastDropReason = `tiny jpeg (${jpg.length}B)`;
       return;
@@ -785,7 +795,10 @@ function createWhiteboardWindow() {
 
     lastLiveJpeg = jpg;
     if (streamer && !projectorFrozen) {
-      streamer.setFrame(jpg);
+      streamer.setFrame(jpg, q);
+    } else if (streamer) {
+      streamer.stats.lastJpegQuality = q;
+      streamer.stats.lastJpegBytes = jpg.length;
     }
 
     if (!lastPreviewBase64 || now - lastPreviewAt >= 120) {
@@ -996,6 +1009,7 @@ function registerIPC() {
     const prevW = config.projector.width;
     const prevH = config.projector.height;
     const prevQ = config.projector.jpegQuality;
+    const prevInk = config.explorer.inkDarkness;
     config = deepMerge(config, patch || {});
     saveConfig();
     if (streamer) {
@@ -1009,8 +1023,21 @@ function registerIPC() {
     if (whiteboardWin && !whiteboardWin.isDestroyed() && (config.projector.width !== prevW || config.projector.height !== prevH)) {
       whiteboardWin.setContentSize(Number(config.projector.width) || 1280, Number(config.projector.height) || 800);
     }
-    if (config.projector.jpegQuality !== prevQ && triggerWhiteboardCapture) {
-      triggerWhiteboardCapture();
+    if (config.projector.jpegQuality !== prevQ) {
+      if (streamer) {
+        streamer._log(`JPEG Quality set to ${config.projector.jpegQuality} (safe cap 240KB)`);
+        streamer.forceNextFrame();
+      }
+      if (triggerWhiteboardCapture) triggerWhiteboardCapture();
+    }
+    if (config.explorer.inkDarkness !== prevInk) {
+      if (streamer) {
+        streamer._log(`Text Blackness set to ${config.explorer.inkDarkness}%`);
+      }
+      setTimeout(() => {
+        if (streamer) streamer.forceNextFrame();
+        if (triggerWhiteboardCapture) triggerWhiteboardCapture();
+      }, 250);
     }
     syncBridgeConfig();
     syncSleepBlocker();
@@ -1687,6 +1714,12 @@ app.whenReady().then(() => {
     if (!streamer._currentJpeg) {
       streamer._log(`[DIAG v2] No whiteboard frame yet (paints=${paintEvents}, reason=${lastDropReason})`);
       if (triggerWhiteboardCapture) triggerWhiteboardCapture();
+    } else if (!projectorFrozen) {
+      // Force fresh frame on reconnect (e.g. Ethernet -> Wi-Fi switch) so projector never stays blank
+      streamer.forceNextFrame();
+      if (triggerWhiteboardCapture) {
+        setTimeout(() => { if (triggerWhiteboardCapture) triggerWhiteboardCapture(); }, 250);
+      }
     }
   });
 

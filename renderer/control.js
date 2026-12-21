@@ -22,7 +22,8 @@ const els = {
   projQuality: document.getElementById('proj-quality'),
   projQVal: document.getElementById('proj-q-val'),
   projAuto: document.getElementById('proj-autoconnect'),
-  projCrispInk: document.getElementById('proj-crisp-ink'),
+  projInkDarkness: document.getElementById('proj-ink-darkness'),
+  projInkVal: document.getElementById('proj-ink-val'),
   stFrames: document.getElementById('st-frames'),
   stReqs: document.getElementById('st-reqs'),
   stRecon: document.getElementById('st-recon'),
@@ -147,7 +148,9 @@ function renderConfig() {
   els.projQuality.value = String(config.projector.jpegQuality || 85);
   els.projQVal.textContent = String(config.projector.jpegQuality || 85);
   els.projAuto.checked = config.projector.autoConnect !== false;
-  if (els.projCrispInk) els.projCrispInk.checked = Boolean(config.explorer?.crispInk);
+  const ink = Math.max(0, Math.min(100, Number(config.explorer?.inkDarkness ?? 35)));
+  if (els.projInkDarkness) els.projInkDarkness.value = String(ink);
+  if (els.projInkVal) els.projInkVal.textContent = `${ink}%`;
 
   els.amIsolate.checked = Boolean(config.airmouse.isolate);
   els.isoState.textContent = config.airmouse.isolate ? t('isoOn') : t('isoOff');
@@ -265,7 +268,10 @@ function renderProjectorStatus(st) {
   els.stReqs.textContent = String(st.stats?.reqs ?? 0);
   els.stRecon.textContent = String(st.stats?.reconnects ?? 0);
   els.stFps.textContent = String(st.stats?.fps ?? 0);
-  const baseMeta = `${st.width || 1280}×${st.height || 800} · ${st.stats?.fps ?? 0} FPS`;
+  const qPart = st.stats?.lastJpegQuality ? ` · Q${st.stats.lastJpegQuality} (${Math.round((st.stats.lastJpegBytes || 0) / 1024)} KB)` : '';
+  const inkVal = Number(config?.explorer?.inkDarkness ?? 35);
+  const inkPart = inkVal > 0 ? ` · Ink ${inkVal}%` : '';
+  const baseMeta = `${st.width || 1280}×${st.height || 800}${qPart}${inkPart} · ${st.stats?.fps ?? 0} FPS`;
   els.previewMeta.textContent = isFrozen ? `${baseMeta} · ${t('frozenBadge')}` : baseMeta;
   if (Array.isArray(st.logs)) {
     els.projLogs.textContent = st.logs.slice(-25).join('\n');
@@ -293,8 +299,11 @@ els.projQuality.addEventListener('change', async () => {
 els.projAuto.addEventListener('change', async () => {
   config = await api.saveConfig({ projector: { autoConnect: els.projAuto.checked } });
 });
-els.projCrispInk?.addEventListener('change', async () => {
-  config = await api.saveConfig({ explorer: { crispInk: els.projCrispInk.checked } });
+els.projInkDarkness?.addEventListener('input', () => {
+  if (els.projInkVal) els.projInkVal.textContent = `${els.projInkDarkness.value}%`;
+});
+els.projInkDarkness?.addEventListener('change', async () => {
+  config = await api.saveConfig({ explorer: { inkDarkness: Number(els.projInkDarkness.value) } });
 });
 els.projRes.addEventListener('change', async () => {
   const [w, h] = els.projRes.value.split('x').map(Number);

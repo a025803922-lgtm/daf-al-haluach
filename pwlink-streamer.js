@@ -200,6 +200,7 @@ class PwLinkStreamer extends EventEmitter {
     this._lastReqSize = null;
     this._lastFrameSentAt = 0;
     this._lastFullJpegSentAt = 0;
+    this._postConnectFullLeft = 0;
     this.minFullIntervalMs = options.minFullIntervalMs || 75;
     this.idleUpdateMs = options.idleUpdateMs || 1200;
     this._frameTimes = [];
@@ -225,6 +226,8 @@ class PwLinkStreamer extends EventEmitter {
       lastReqHeight: null,
       lastError: null,
       lastConnectedAt: null,
+      lastJpegQuality: null,
+      lastJpegBytes: 0,
     };
   }
 
@@ -262,13 +265,21 @@ class PwLinkStreamer extends EventEmitter {
     };
   }
 
-  setFrame(jpegBuffer) {
+  setFrame(jpegBuffer, quality = null) {
     if (!Buffer.isBuffer(jpegBuffer) || jpegBuffer.length === 0) return;
+    if (quality !== null) this.stats.lastJpegQuality = quality;
+    this.stats.lastJpegBytes = jpegBuffer.length;
     if (this._lastSentJpeg && jpegBuffer.equals(this._lastSentJpeg)) {
       return; // Identical frame — skip redundant JPEG send to prevent projector flicker
     }
     this._currentJpeg = jpegBuffer;
     this._frameDirty = true;
+    this._trySendFrame();
+  }
+
+  forceNextFrame() {
+    this._lastSentJpeg = null;
+    this._frameDirty = Boolean(this._currentJpeg);
     this._trySendFrame();
   }
 
@@ -392,7 +403,8 @@ class PwLinkStreamer extends EventEmitter {
 
     const req = this._pendingReqs[0];
     const now = Date.now();
-    const shouldSendFull = req.incremental === 0 || this._frameDirty;
+    const forcePostConnect = this._postConnectFullLeft > 0 && now - this._lastFullJpegSentAt >= 350;
+    const shouldSendFull = req.incremental === 0 || this._frameDirty || forcePostConnect;
 
     try {
       if (shouldSendFull) {
@@ -404,6 +416,7 @@ class PwLinkStreamer extends EventEmitter {
         this._pendingReqs.shift();
         this._lastSentJpeg = this._currentJpeg;
         this._frameDirty = false;
+        if (this._postConnectFullLeft > 0) this._postConnectFullLeft--;
         this._lastFullJpegSentAt = now;
         this._lastFrameSentAt = now;
         this.stats.frames++;
@@ -458,10 +471,12 @@ class PwLinkStreamer extends EventEmitter {
       clearTimeout(dialbackTimer);
       this._rfbSocket = sock;
       sock.setNoDelay(true);
+      sock.setKeepAlive(true, 3000);
       this._sessionStartAt = Date.now();
       this._lastFrameSentAt = Date.now();
       this._lastSentJpeg = null;
       this._frameDirty = Boolean(this._currentJpeg);
+      this._postConnectFullLeft = 2;
       this._connected = true;
       this.stats.lastConnectedAt = new Date().toISOString();
       this.stats.lastError = null;

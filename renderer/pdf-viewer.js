@@ -64,6 +64,7 @@ export class PdfViewer {
     this.highlightMode = false;
     this.highlightTool = null; // null | 'text' | 'box'
     this.highlightColor = 'yellow';
+    this.inkDarkness = 35;
     this.highlights = [];
     this.nextHighlightId = 1;
     this.pageViewports = new Map();
@@ -448,6 +449,46 @@ export class PdfViewer {
     this.onChange(this.getState());
   }
 
+  _applyInkLut(ctx, width, height, level) {
+    const p = Math.max(0, Math.min(100, Number(level) || 0)) / 100;
+    if (p <= 0 || width <= 0 || height <= 0) return;
+    const lut = new Uint8Array(256);
+    const blackFloor = Math.round(p * 95);
+    const whiteCeil = Math.round(255 - p * 16);
+    const span = Math.max(1, whiteCeil - blackFloor);
+    const gamma = 1 + p * 2.8;
+    for (let i = 0; i < 256; i++) {
+      if (i <= blackFloor) {
+        lut[i] = 0;
+      } else if (i >= whiteCeil) {
+        lut[i] = 255;
+      } else {
+        const norm = (i - blackFloor) / span;
+        lut[i] = Math.max(0, Math.min(255, Math.round(Math.pow(norm, gamma) * 255)));
+      }
+    }
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      d[i] = lut[d[i]];
+      d[i + 1] = lut[d[i + 1]];
+      d[i + 2] = lut[d[i + 2]];
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  async setInkDarkness(level) {
+    const next = Math.max(0, Math.min(100, Number(level) || 0));
+    if (next === this.inkDarkness) return;
+    this.inkDarkness = next;
+    if (!this.pdfDoc) return;
+    const st = this.scrollEl.scrollTop;
+    const sl = this.scrollEl.scrollLeft;
+    await this._rebuildLayout();
+    this.scrollEl.scrollTop = st;
+    this.scrollEl.scrollLeft = sl;
+  }
+
   undoHighlight() {
     if (this.highlights.length === 0) return false;
     const removed = this.highlights.pop();
@@ -734,7 +775,7 @@ export class PdfViewer {
       const page = await this.pdfDoc.getPage(pageNum);
       if (token !== this.renderToken) return;
       const vp = page.getViewport({ scale: this.zoom, rotation: this.rotation });
-      const dpr = Math.max(2, Math.min(2.5, window.devicePixelRatio || 1));
+      const dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
 
       const maxDim = 6000;
       const maxPixels = 20000000;
@@ -756,6 +797,11 @@ export class PdfViewer {
 
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
       if (token !== this.renderToken) return;
+      if (this.inkDarkness > 0) {
+        try {
+          this._applyInkLut(ctx, canvas.width, canvas.height, this.inkDarkness);
+        } catch {}
+      }
 
       const oldCanvas = slot.querySelector('canvas');
       if (oldCanvas) oldCanvas.remove();

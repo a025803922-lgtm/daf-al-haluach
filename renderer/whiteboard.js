@@ -161,6 +161,11 @@ function setLoading(show, text = 'Loading...') {
   }
 }
 
+function applyInkDarkness(level) {
+  const pct = Math.max(0, Math.min(100, Number(level) || 0));
+  pdfViewer.setInkDarkness(pct);
+}
+
 function applyLanguageAndTheme() {
   if (!config) return;
   const lang = getLang();
@@ -169,7 +174,7 @@ function applyLanguageAndTheme() {
   document.body.classList.toggle('theme-light', config.explorer.theme === 'light');
   document.body.classList.toggle('theme-dark', config.explorer.theme !== 'light');
   document.body.classList.toggle('tile-xl', config.explorer.tileSize === 'xl');
-  document.body.classList.toggle('crisp-ink', Boolean(config.explorer.crispInk));
+  applyInkDarkness(Number(config.explorer?.inkDarkness ?? 35));
 
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n);
@@ -976,7 +981,7 @@ function openQuickMenu() {
           { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
           { label: `🔦 ${spotlightOn ? t('spotlightOn') : t('spotlightOff')}`, action: () => setSpotlight(!spotlightOn) },
           ...(spotlightOn ? [{ label: `↕ ${t('spotlightSize')}`, action: () => cycleSpotlightSize() }] : []),
-          { label: `◐ ${config?.explorer?.crispInk ? t('crispInkOn') : t('crispInkOff')}`, action: () => toggleCrispInk() },
+          { label: `◐ ${t('inkDarknessMenu')}: ${Number(config?.explorer?.inkDarkness ?? 35)}%`, action: () => cycleInkDarkness() },
         ] : []),
         { label: `🔴 ${laserOn ? t('laserOn') : t('laserOff')}`, action: () => setLaser(!laserOn) },
         { label: isFrozen ? `❄ ${t('unfreezeScreen')}` : `❄ ${t('freezeScreen')}`, action: () => toggleFreeze() },
@@ -1160,11 +1165,13 @@ async function toggleFreeze() {
   }
 }
 
-async function toggleCrispInk() {
-  const next = !Boolean(config?.explorer?.crispInk);
-  config = await api.saveConfig({ explorer: { crispInk: next } });
-  applyLanguageAndTheme();
-  showToast(next ? t('crispInkOn') : t('crispInkOff'), 1100);
+async function cycleInkDarkness() {
+  const steps = [0, 35, 65, 100];
+  const cur = Number(config?.explorer?.inkDarkness ?? 35);
+  const next = steps.find((s) => s > cur) ?? 0;
+  config = await api.saveConfig({ explorer: { inkDarkness: next } });
+  applyInkDarkness(next);
+  showToast(`${t('inkDarknessMenu')}: ${next}%`, 1100);
 }
 
 function refreshCurrent() {
@@ -1271,7 +1278,7 @@ async function handleAction(type, payload = {}) {
       toggleFreeze();
       break;
     case 'toggle-crisp-ink':
-      toggleCrispInk();
+      cycleInkDarkness();
       break;
     case 'undo-highlight':
       if (mode === 'pdf') {
