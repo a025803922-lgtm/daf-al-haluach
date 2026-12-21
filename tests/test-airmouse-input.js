@@ -1,0 +1,148 @@
+'use strict';
+// Unit tests for AirMouse input mapping (no Electron window needed).
+const assert = require('assert');
+const { createAirMouseInput } = require('../airmouse-input');
+
+function setup(configOverrides = {}, opts = {}) {
+  const wbEvents = [];
+  const ctlEvents = [];
+  const inputEvents = [];
+  const config = {
+    airmouse: { swapLeftRight: false, extraButtonAction: 'back', fullscreenVKey: 122, fullscreenConsumerUsage: 0, ...configOverrides },
+  };
+  const win = { isDestroyed: () => false, webContents: { sendInputEvent: (e) => inputEvents.push(e) } };
+  let capture = !!opts.capture;
+  let synced = 0;
+  const air = createAirMouseInput({
+    getConfig: () => config,
+    getWhiteboardWin: () => (opts.noWindow ? null : win),
+    pushWhiteboardEvent: (ch, p) => wbEvents.push([ch, p]),
+    pushControlEvent: (ch, p) => ctlEvents.push([ch, p]),
+    getCaptureKeyMode: () => capture,
+    syncBridgeConfig: () => { synced++; },
+  });
+  const actions = () => wbEvents.filter((e) => e[0] === 'whiteboard:airmouse-action').map((e) => e[1].type);
+  return { air, wbEvents, ctlEvents, inputEvents, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
+}
+
+const key = (vkey, extra = {}) => ({ type: 'key', down: true, vkey, fromAirMouse: true, ...extra });
+const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...extra });
+
+// ready -> pushes config to the bridge
+{ const t = setup(); t.air.handleBridgeMessage({ type: 'ready' }); assert.strictEqual(t.getSynced(), 1); }
+
+// devices list is stored and forwarded to the control window
+{
+  const t = setup();
+  t.air.handleBridgeMessage({ type: 'devices', devices: [{ vidPid: 'VID_1919&PID_1919' }] });
+  assert.deepStrictEqual(t.air.getDevices(), [{ vidPid: 'VID_1919&PID_1919' }]);
+  assert.strictEqual(t.ctlEvents[0][0], 'control:devices');
+}
+
+// move updates cursor and moves the virtual mouse
+{
+  const t = setup();
+  t.air.handleBridgeMessage({ type: 'move', x: 100, y: 200 });
+  assert.deepStrictEqual(t.air.getLastCursor(), { x: 100, y: 200 });
+  assert.deepStrictEqual(t.inputEvents[0], { type: 'mouseMove', x: 100, y: 200 });
+}
+
+// left click sends real down/up; right click up -> right-click action; x1/x2 -> dpad
+{
+  const t = setup();
+  t.air.handleBridgeMessage({ type: 'button', button: 'left', down: true, x: 5, y: 6 });
+  t.air.handleBridgeMessage({ type: 'button', button: 'left', down: false, x: 5, y: 6 });
+  assert.deepStrictEqual(t.inputEvents.map((e) => e.type), ['mouseMove', 'mouseDown', 'mouseUp']);
+  t.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 1, y: 1 });
+  t.air.handleBridgeMessage({ type: 'button', button: 'right', down: false, x: 1, y: 1 });
+  t.air.handleBridgeMessage({ type: 'button', button: 'x1', down: false, x: 1, y: 1 });
+  t.air.handleBridgeMessage({ type: 'button', button: 'x2', down: false, x: 1, y: 1 });
+  assert.deepStrictEqual(t.actions(), ['right-click', 'dpad-left', 'dpad-right']);
+}
+
+// wheel -> scroll direction
+{
+  const t = setup();
+  t.air.handleBridgeMessage({ type: 'wheel', delta: 120 });
+  t.air.handleBridgeMessage({ type: 'wheel', delta: -120 });
+  assert.deepStrictEqual(t.actions(), ['scroll-up', 'scroll-down']);
+}
+
+// volume keys / consumer keys zoom (debounced)
+{
+  const t = setup();
+  t.air.handleBridgeMessage(consumer('VolumeUp'));
+  t.air.handleBridgeMessage(consumer('VolumeUp')); // inside debounce window -> ignored
+  assert.deepStrictEqual(t.actions(), ['zoom-in']);
+  const t2 = setup();
+  t2.air.handleBridgeMessage(key(174));
+  assert.deepStrictEqual(t2.actions(), ['zoom-out']);
+}
+
+// configured fullscreen key and consumer usage
+{
+  const t = setup({ fullscreenVKey: 123, fullscreenConsumerUsage: 999 });
+  t.air.handleBridgeMessage(key(123));
+  t.air.handleBridgeMessage(consumer('X', { usage: 999 }));
+  assert.deepStrictEqual(t.actions(), ['toggle-fullscreen', 'toggle-fullscreen']);
+}
+
+// D-pad keys and swapLeftRight
+{
+  const t = setup();
+  t.air.handleBridgeMessage(key(37));
+  t.air.handleBridgeMessage(key(39));
+  assert.deepStrictEqual(t.actions(), ['dpad-left', 'dpad-right']);
+  const sw = setup({ swapLeftRight: true });
+  sw.air.handleBridgeMessage(key(37));
+  sw.air.handleBridgeMessage(key(39));
+  assert.deepStrictEqual(sw.actions(), ['dpad-right', 'dpad-left']);
+}
+
+// page keys scroll; Backspace = back; extra buttons follow extraButtonAction
+{
+  const t = setup({ extraButtonAction: 'fullscreen' });
+  t.air.handleBridgeMessage(key(34));
+  t.air.handleBridgeMessage(key(33));
+  t.air.handleBridgeMessage(key(8));
+  t.air.handleBridgeMessage(key(27));
+  assert.deepStrictEqual(t.actions(), ['scroll-down', 'scroll-up', 'back', 'toggle-fullscreen']);
+}
+
+// keys that do not come from the AirMouse are ignored (except zoom/fullscreen)
+{
+  const t = setup();
+  t.air.handleBridgeMessage(key(34, { fromAirMouse: false }));
+  assert.deepStrictEqual(t.actions(), []);
+}
+
+// presenter pen button (Ctrl+P) suppresses its synthetic left click
+{
+  const t = setup();
+  t.air.handleBridgeMessage(key(80));
+  const before = t.inputEvents.length;
+  t.air.handleBridgeMessage({ type: 'button', button: 'left', down: true, x: 1, y: 1 });
+  assert.strictEqual(t.inputEvents.length, before, 'synthetic click must be suppressed');
+  t.air.handleBridgeMessage(key(85)); // Ctrl+U releases the suppression
+  t.air.handleBridgeMessage({ type: 'button', button: 'left', down: true, x: 1, y: 1 });
+  assert.ok(t.inputEvents.length > before);
+}
+
+// capture mode: keys are reported to the control window but trigger no whiteboard action
+{
+  const t = setup({}, { capture: true });
+  t.air.handleBridgeMessage(key(34));
+  t.air.handleBridgeMessage(consumer('VolumeUp'));
+  assert.deepStrictEqual(t.actions(), []);
+  assert.ok(t.ctlEvents.some((e) => e[1].event === 'key'));
+}
+
+// no whiteboard window: must not throw
+{
+  const t = setup({}, { noWindow: true });
+  t.air.handleBridgeMessage({ type: 'move', x: 1, y: 2 });
+  t.air.handleBridgeMessage({ type: 'button', button: 'left', down: true, x: 1, y: 2 });
+  t.air.handleBridgeMessage(key(13));
+}
+
+console.log('AIRMOUSE INPUT TESTS PASSED!');

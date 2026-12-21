@@ -1,13 +1,16 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, protocol, globalShortcut, Tray, Menu, nativeImage, dialog, powerSaveBlocker, powerMonitor, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, globalShortcut, nativeImage, dialog, powerSaveBlocker, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
 
 const { PwLinkStreamer, checkJpegIsBaseline420 } = require('./pwlink-streamer');
 const updater = require('./updater');
 const configStore = require('./config-store');
+const { createLockScreen } = require('./lock-screen');
+const { createAirMouseBridge } = require('./airmouse-bridge');
+const { createAirMouseInput } = require('./airmouse-input');
+const { createTrayManager } = require('./tray');
 const { registerFileIPC } = require('./ipc-files');
 const { registerUpdaterIPC } = require('./ipc-updater');
 const { DEFAULT_CONFIG, deepMerge } = configStore;
@@ -21,7 +24,7 @@ if (IS_SMOKE_TEST) {
   app.setPath('userData', path.join(require('os').tmpdir(), 'cp-smoke-' + Date.now()));
 }
 const APP_VERSION = require('./package.json').version || '1.0.0';
-const { RENDERER_DIR, PDFJS_DIR, ASSETS_DIR, SAMPLE_DIR, BRIDGE_EXE, ICON_PNG, ICON_ICO } = require('./paths');
+const { RENDERER_DIR, SAMPLE_DIR, ICON_PNG } = require('./paths');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -50,15 +53,9 @@ let annotationsMap = {};
 let projectorFrozen = false;
 let lastLiveJpeg = null;
 let sleepBlockerId = null;
-let lockWins = [];
-let isPcLocked = false;
 let whiteboardWin = null;
 let controlWin = null;
-let tray = null;
 let streamer = null;
-let bridgeProc = null;
-let airMouseDevices = [];
-let lastCursor = { x: 640, y: 400 };
 let lastPaintAt = 0;
 let lastPreviewAt = 0;
 let lastPreviewBase64 = '';
@@ -66,7 +63,6 @@ let paintEvents = 0;
 let lastDropReason = 'waiting for first paint';
 let triggerWhiteboardCapture = null;
 let pendingCaptureTimer = null;
-let lastZoomAt = 0;
 let jpegFormatChecked = false;
 let lastJpegInfo = null;
 let isQuitting = false;
@@ -89,6 +85,39 @@ function loadAnnotations() {
 function saveAnnotations() {
   configStore.saveAnnotationsFile(annotationsPath, annotationsMap);
 }
+
+const lockScreen = createLockScreen({
+  getConfig: () => config,
+  syncBridgeConfig: () => bridge.syncConfig(),
+  isQuitting: () => isQuitting,
+  log: (msg) => { if (streamer) streamer._log(msg); },
+});
+
+const airInput = createAirMouseInput({
+  getConfig: () => config,
+  getWhiteboardWin: () => whiteboardWin,
+  pushWhiteboardEvent,
+  pushControlEvent,
+  getCaptureKeyMode: () => captureKeyMode,
+  syncBridgeConfig: () => bridge.syncConfig(),
+});
+
+const bridge = createAirMouseBridge({
+  getConfig: () => config,
+  getCaptureKeyMode: () => captureKeyMode,
+  onMessage: (msg) => airInput.handleBridgeMessage(msg),
+  disabled: IS_SMOKE_TEST,
+});
+
+const trayManager = createTrayManager({
+  getConfig: () => config,
+  getControlWin: () => controlWin,
+  getStreamer: () => streamer,
+  lockScreen: () => lockScreen.lock(),
+  toggleAirMouseIsolation: () => toggleAirMouseIsolation(),
+  requestQuit: () => { isQuitting = true; app.quit(); },
+  disabled: IS_SMOKE_TEST,
+});
 
 function setProjectorFrozen(enable) {
   projectorFrozen = Boolean(enable);
@@ -116,117 +145,6 @@ function syncSleepBlocker() {
   }
 }
 
-function lockPcScreen() {
-  if (!config.system?.pinLockEnabled) {
-    return { ok: false, error: 'PIN lock is disabled in Settings' };
-  }
-  if (isPcLocked) return { ok: true };
-  isPcLocked = true;
-  syncBridgeConfig();
-
-  const displays = screen.getAllDisplays();
-  const primary = screen.getPrimaryDisplay();
-  const ordered = [primary, ...displays.filter((d) => d.id !== primary.id)];
-
-  ordered.forEach((d, idx) => {
-    const isPrimary = idx === 0;
-    const win = new BrowserWindow({
-      x: d.bounds.x,
-      y: d.bounds.y,
-      width: d.bounds.width,
-      height: d.bounds.height,
-      kiosk: true,
-      fullscreen: true,
-      alwaysOnTop: true,
-      frame: false,
-      movable: false,
-      minimizable: false,
-      skipTaskbar: true,
-      autoHideMenuBar: true,
-      show: false,
-      backgroundColor: '#020617',
-      webPreferences: {
-        preload: path.join(__dirname, 'preload.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    });
-    win.setAlwaysOnTop(true, 'screen-saver', 1);
-    win.on('close', (e) => {
-      if (isPcLocked && !isQuitting) e.preventDefault();
-    });
-    if (isPrimary) {
-      win.on('blur', () => {
-        if (isPcLocked && !win.isDestroyed()) {
-          win.setAlwaysOnTop(true, 'screen-saver', 1);
-          win.moveTop();
-        }
-      });
-    }
-    win.once('ready-to-show', () => {
-      win.setBounds(d.bounds);
-      win.setFullScreen(true);
-      win.setKiosk(true);
-      win.setAlwaysOnTop(true, 'screen-saver', 1);
-      win.show();
-      if (isPrimary) {
-        win.moveTop();
-        win.focus();
-      }
-    });
-    win.loadURL(isPrimary ? 'app://local/lock.html' : 'app://local/lock.html?secondary=1');
-    lockWins.push(win);
-  });
-  if (streamer) streamer._log('PC Monitor PIN Lock ENABLED (AirMouse stays active)');
-  return { ok: true };
-}
-
-function unlockPcScreen() {
-  isPcLocked = false;
-  const wins = lockWins;
-  lockWins = [];
-  for (const w of wins) {
-    try {
-      if (w && !w.isDestroyed()) {
-        try { w.setKiosk(false); w.setFullScreen(false); } catch {}
-        w.destroy();
-      }
-    } catch {}
-  }
-  if (streamer && wins.length > 0) streamer._log('PC Monitor PIN Lock UNLOCKED');
-  return { ok: true };
-}
-
-function verifyAndUnlockPin(enteredPin) {
-  const expected = String(config.system?.pinCode || '1234').trim();
-  const actual = String(enteredPin || '').trim();
-  if (actual && actual === expected) {
-    unlockPcScreen();
-    return { ok: true };
-  }
-  return { ok: false };
-}
-
-function sendBridgeCmd(obj) {
-  if (bridgeProc && !bridgeProc.killed && bridgeProc.stdin.writable) {
-    try {
-      bridgeProc.stdin.write(JSON.stringify(obj) + '\n');
-    } catch {}
-  }
-}
-
-function syncBridgeConfig() {
-  sendBridgeCmd({
-    cmd: 'config',
-    vidPid: config.airmouse.vidPid || '',
-    width: config.projector.width,
-    height: config.projector.height,
-    sensitivity: Number(config.airmouse.sensitivity) || 1.35,
-    isolate: Boolean(config.airmouse.isolate && !captureKeyMode),
-    captureAny: Boolean(captureKeyMode),
-  });
-}
-
 function pushControlEvent(channel, payload) {
   if (controlWin && !controlWin.isDestroyed()) {
     controlWin.webContents.send(channel, payload);
@@ -236,297 +154,6 @@ function pushControlEvent(channel, payload) {
 function pushWhiteboardEvent(channel, payload) {
   if (whiteboardWin && !whiteboardWin.isDestroyed()) {
     whiteboardWin.webContents.send(channel, payload);
-  }
-}
-
-function startAirMouseBridge() {
-  if (IS_SMOKE_TEST) return;
-  if (!fs.existsSync(BRIDGE_EXE)) {
-    console.warn('AirMouseBridge.exe not found at', BRIDGE_EXE);
-    return;
-  }
-  bridgeProc = spawn(BRIDGE_EXE, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-
-  let buf = '';
-  bridgeProc.stdout.on('data', (chunk) => {
-    buf += chunk.toString('utf8');
-    let nl;
-    while ((nl = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line) continue;
-      try {
-        handleBridgeMessage(JSON.parse(line));
-      } catch {}
-    }
-  });
-
-  bridgeProc.on('exit', () => {
-    bridgeProc = null;
-  });
-}
-
-function stopAirMouseBridge() {
-  if (bridgeProc) {
-    sendBridgeCmd({ cmd: 'quit' });
-    setTimeout(() => {
-      if (bridgeProc) {
-        try { bridgeProc.kill(); } catch {}
-        bridgeProc = null;
-      }
-    }, 300);
-  }
-}
-
-function vkeyToLabel(vk) {
-  const map = {
-    8: 'Backspace', 9: 'Tab', 13: 'Enter', 27: 'Esc', 32: 'Space',
-    33: 'PageUp', 34: 'PageDown', 35: 'End', 36: 'Home',
-    37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown',
-    112: 'F1', 113: 'F2', 114: 'F3', 115: 'F4', 116: 'F5', 117: 'F6',
-    118: 'F7', 119: 'F8', 120: 'F9', 121: 'F10', 122: 'F11', 123: 'F12',
-    166: 'BrowserBack', 167: 'BrowserForward', 172: 'BrowserHome',
-    173: 'VolumeMute', 174: 'VolumeDown', 175: 'VolumeUp',
-    176: 'MediaNext', 177: 'MediaPrev', 178: 'MediaStop', 179: 'MediaPlayPause',
-  };
-  if (map[vk]) return map[vk];
-  if (vk >= 65 && vk <= 90) return String.fromCharCode(vk);
-  if (vk >= 48 && vk <= 57) return String.fromCharCode(vk);
-  return `VK_${vk}`;
-}
-
-const airMouseDebugLines = [];
-function logAirMouseDebug(obj) {
-  try {
-    const line = `[${new Date().toISOString()}] ${JSON.stringify(obj)}`;
-    airMouseDebugLines.push(line);
-    if (airMouseDebugLines.length > 80) airMouseDebugLines.shift();
-    const logPath = path.join(app.getPath('userData'), 'airmouse-debug.log');
-    fs.writeFileSync(logPath, airMouseDebugLines.join('\n') + '\n', 'utf8');
-  } catch {}
-}
-
-let airMousePenSuppressUntil = 0;
-
-function emitDpad(dir) {
-  let finalDir = dir;
-  if (config?.airmouse?.swapLeftRight) {
-    finalDir = dir === 'left' ? 'right' : 'left';
-  }
-  pushWhiteboardEvent('whiteboard:airmouse-action', {
-    type: finalDir === 'left' ? 'dpad-left' : 'dpad-right',
-  });
-}
-
-function dispatchExtraButton() {
-  const act = config.airmouse.extraButtonAction || 'back';
-  pushWhiteboardEvent('whiteboard:airmouse-action', {
-    type: act === 'fullscreen' ? 'toggle-fullscreen' : act,
-  });
-}
-
-function emitZoomDebounced(direction) {
-  const now = Date.now();
-  if (now - lastZoomAt < 120) return;
-  lastZoomAt = now;
-  pushWhiteboardEvent('whiteboard:airmouse-action', { type: direction });
-}
-
-function handleBridgeMessage(msg) {
-  if (msg.type === 'ready') {
-    syncBridgeConfig();
-    return;
-  }
-  if (msg.type === 'devices') {
-    airMouseDevices = msg.devices || [];
-    pushControlEvent('control:devices', airMouseDevices);
-    return;
-  }
-  if (msg.type === 'device_detected') {
-    pushControlEvent('control:airmouse-event', {
-      event: 'device_detected',
-      vidPid: msg.vidPid,
-      kind: msg.kind,
-    });
-    return;
-  }
-  if (msg.type === 'move') {
-    lastCursor = { x: msg.x, y: msg.y };
-    if (whiteboardWin && !whiteboardWin.isDestroyed()) {
-      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: msg.x, y: msg.y });
-      pushWhiteboardEvent('whiteboard:cursor', lastCursor);
-    }
-    return;
-  }
-  logAirMouseDebug(msg);
-  if (msg.type === 'button') {
-    if (msg.button === 'left' && Date.now() < airMousePenSuppressUntil) {
-      return; // Suppress synthetic click emitted by presenter Ctrl+P/Ctrl+U pen button
-    }
-    lastCursor = { x: msg.x, y: msg.y };
-    if (msg.down) {
-      pushControlEvent('control:airmouse-event', {
-        event: 'button',
-        button: msg.button,
-        x: msg.x,
-        y: msg.y,
-        fromAirMouse: true,
-      });
-    }
-    if (whiteboardWin && !whiteboardWin.isDestroyed()) {
-      if (msg.down) {
-        whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: msg.x, y: msg.y });
-        pushWhiteboardEvent('whiteboard:cursor', lastCursor);
-      }
-      if (msg.button === 'right') {
-        if (!msg.down) {
-          pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'right-click', x: msg.x, y: msg.y });
-        }
-      } else if (msg.button === 'x1') {
-        if (!msg.down) {
-          pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-left' });
-        }
-      } else if (msg.button === 'x2') {
-        if (!msg.down) {
-          pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-right' });
-        }
-      } else {
-        whiteboardWin.webContents.sendInputEvent({
-          type: msg.down ? 'mouseDown' : 'mouseUp',
-          x: msg.x,
-          y: msg.y,
-          button: msg.button,
-          clickCount: 1,
-        });
-        pushWhiteboardEvent('whiteboard:cursor-click', { button: msg.button, down: msg.down, x: msg.x, y: msg.y });
-      }
-    }
-    return;
-  }
-  if (msg.type === 'wheel') {
-    pushControlEvent('control:airmouse-event', {
-      event: 'wheel',
-      delta: msg.delta,
-      fromAirMouse: true,
-    });
-    if (whiteboardWin && !whiteboardWin.isDestroyed()) {
-      pushWhiteboardEvent('whiteboard:airmouse-action', {
-        type: msg.delta > 0 ? 'scroll-up' : 'scroll-down',
-        amount: Math.abs(msg.delta),
-        source: 'wheel',
-      });
-    }
-    return;
-  }
-  if (msg.type === 'hwheel') {
-    pushControlEvent('control:airmouse-event', {
-      event: 'hwheel',
-      delta: msg.delta,
-      fromAirMouse: true,
-    });
-    if (whiteboardWin && !whiteboardWin.isDestroyed()) {
-      pushWhiteboardEvent('whiteboard:airmouse-action', {
-        type: msg.delta < 0 ? 'dpad-left' : 'dpad-right',
-      });
-    }
-    return;
-  }
-  if (msg.type === 'consumer') {
-    const ev = {
-      event: 'consumer',
-      usage: msg.usage,
-      name: msg.name,
-      rawHex: msg.rawHex || '',
-      fromAirMouse: msg.fromAirMouse,
-      vidPid: msg.vidPid,
-    };
-    pushControlEvent('control:airmouse-event', ev);
-    if (captureKeyMode) return;
-    if (Number(config.airmouse.fullscreenConsumerUsage) > 0 && Number(msg.usage) === Number(config.airmouse.fullscreenConsumerUsage)) {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
-      return;
-    }
-    if (msg.name === 'VolumeUp') {
-      emitZoomDebounced('zoom-in');
-    } else if (msg.name === 'VolumeDown') {
-      emitZoomDebounced('zoom-out');
-    } else if (msg.name === 'ChannelUp') {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-up' });
-    } else if (msg.name === 'ChannelDown') {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-down' });
-    } else if (msg.name === 'PrevTrack') {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-left' });
-    } else if (msg.name === 'NextTrack') {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-right' });
-    } else if (msg.name === 'Home' || msg.name === 'Back') {
-      dispatchExtraButton();
-    }
-    return;
-  }
-  if (msg.type === 'key' && msg.down) {
-    const vk = Number(msg.vkey);
-    const label = vkeyToLabel(vk);
-    pushControlEvent('control:airmouse-event', {
-      event: 'key',
-      vkey: vk,
-      label,
-      fromAirMouse: msg.fromAirMouse,
-      vidPid: msg.vidPid,
-    });
-    if (captureKeyMode) return;
-
-    if (vk === 175) {
-      emitZoomDebounced('zoom-in');
-      return;
-    }
-    if (vk === 174) {
-      emitZoomDebounced('zoom-out');
-      return;
-    }
-    if (vk === Number(config.airmouse.fullscreenVKey) || vk === 122) {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
-      return;
-    }
-    if (!msg.fromAirMouse) return;
-
-    if (vk === 33 || vk === 38) {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-up' });
-    } else if (vk === 34 || vk === 40) {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-down' });
-    } else if (vk === 37 || vk === 177) {
-      emitDpad('left');
-    } else if (vk === 39 || vk === 176 || vk === 167) {
-      emitDpad('right');
-    } else if (vk === 80) {
-      // AirMouse presenter button (Ctrl+P -> synthetic click -> Ctrl+U)
-      airMousePenSuppressUntil = Date.now() + 1500;
-      emitDpad('left');
-    } else if (vk === 85) {
-      // Release of presenter Ctrl+P/Ctrl+U button
-      airMousePenSuppressUntil = 0;
-    } else if (vk === 69) {
-      // AirMouse presenter button (E = PowerPoint Erase)
-      emitDpad('right');
-    } else if (vk === 8) {
-      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'back' });
-    } else if (vk === 116 || vk === 27 || vk === 166 || vk === 172 || vk === 36) {
-      // Presenter fullscreen button alternates Shift+F5 (VK 116) and Esc (VK 27)
-      dispatchExtraButton();
-    } else if (vk === 13) {
-      // AirMouse OK/Enter clicks at current cursor
-      if (whiteboardWin && !whiteboardWin.isDestroyed()) {
-        whiteboardWin.webContents.sendInputEvent({
-          type: 'mouseDown', x: lastCursor.x, y: lastCursor.y, button: 'left', clickCount: 1,
-        });
-        setTimeout(() => {
-          if (whiteboardWin && !whiteboardWin.isDestroyed()) {
-            whiteboardWin.webContents.sendInputEvent({
-              type: 'mouseUp', x: lastCursor.x, y: lastCursor.y, button: 'left', clickCount: 1,
-            });
-          }
-        }, 40);
-      }
-    }
   }
 }
 
@@ -718,7 +345,7 @@ function createControlWindow() {
 
   controlWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   controlWin.on('close', (e) => {
-    if (!isQuitting && tray) {
+    if (!isQuitting && trayManager.exists()) {
       e.preventDefault();
       controlWin.hide();
     }
@@ -733,73 +360,11 @@ function createControlWindow() {
   controlWin.loadURL('app://local/control.html');
 }
 
-function makeTrayIcon() {
-  if (fs.existsSync(ICON_PNG)) {
-    const img = nativeImage.createFromPath(ICON_PNG);
-    if (!img.isEmpty()) return img.resize({ width: 32, height: 32 });
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect x="2" y="2" width="28" height="28" rx="6" fill="#0f2557" stroke="#f5b942" stroke-width="2"/>
-  </svg>`;
-  return nativeImage.createFromDataURL('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'));
-}
-
-function createTray() {
-  if (IS_SMOKE_TEST) return;
-  try {
-    tray = new Tray(makeTrayIcon());
-    tray.setToolTip('דף על הלוח — Gemara Projector');
-    updateTrayMenu();
-    tray.on('double-click', () => {
-      if (controlWin) {
-        controlWin.show();
-        controlWin.focus();
-      }
-    });
-  } catch (err) {
-    console.warn('Tray creation failed:', err.message);
-  }
-}
-
-function updateTrayMenu() {
-  if (!tray) return;
-  const isoLabel = config.airmouse.isolate ? '✓ Isolate AirMouse to Whiteboard' : 'Isolate AirMouse to Whiteboard';
-  const menu = Menu.buildFromTemplate([
-    {
-      label: 'Open Control Window',
-      click: () => {
-        if (controlWin) { controlWin.show(); controlWin.focus(); }
-      },
-    },
-    ...(config.system?.pinLockEnabled !== false ? [{
-      label: '🔒 Lock PC Screen',
-      click: () => lockPcScreen(),
-    }] : []),
-    {
-      label: 'Reconnect Projector Now',
-      click: () => { if (streamer) streamer.reconnectNow(); },
-    },
-    {
-      label: isoLabel,
-      click: () => toggleAirMouseIsolation(),
-    },
-    { type: 'separator' },
-    {
-      label: 'Exit דף על הלוח',
-      click: () => {
-        isQuitting = true;
-        app.quit();
-      },
-    },
-  ]);
-  tray.setContextMenu(menu);
-}
-
 function toggleAirMouseIsolation() {
   config.airmouse.isolate = !config.airmouse.isolate;
   saveConfig();
-  syncBridgeConfig();
-  updateTrayMenu();
+  bridge.syncConfig();
+  trayManager.update();
   pushControlEvent('control:config-updated', config);
   pushWhiteboardEvent('whiteboard:config-updated', config);
 }
@@ -814,9 +379,9 @@ function registerIPC() {
     getConfig: () => config,
     saveConfig,
     pushControlEvent,
-    isBridgeRunning: () => !!bridgeProc,
-    startAirMouseBridge,
-    stopAirMouseBridge,
+    isBridgeRunning: () => bridge.isRunning(),
+    startAirMouseBridge: () => bridge.start(),
+    stopAirMouseBridge: () => bridge.stop(),
     setQuitting: () => { isQuitting = true; },
   });
 
@@ -855,12 +420,12 @@ function registerIPC() {
         if (triggerWhiteboardCapture) triggerWhiteboardCapture();
       }, 250);
     }
-    syncBridgeConfig();
+    bridge.syncConfig();
     syncSleepBlocker();
-    if (!config.system?.pinLockEnabled && isPcLocked) {
-      unlockPcScreen();
+    if (!config.system?.pinLockEnabled && lockScreen.isLocked()) {
+      lockScreen.unlock();
     }
-    updateTrayMenu();
+    trayManager.update();
     pushWhiteboardEvent('whiteboard:config-updated', config);
     pushControlEvent('control:config-updated', config);
     return config;
@@ -872,10 +437,10 @@ function registerIPC() {
     return projectorFrozen;
   });
   ipcMain.handle('system:isSmokeTest', () => IS_SMOKE_TEST);
-  ipcMain.handle('system:lockPc', () => lockPcScreen());
-  ipcMain.handle('system:unlockPin', (_e, pin) => verifyAndUnlockPin(pin));
+  ipcMain.handle('system:lockPc', () => lockScreen.lock());
+  ipcMain.handle('system:unlockPin', (_e, pin) => lockScreen.verifyPin(pin));
   ipcMain.handle('system:getLockState', () => ({
-    locked: isPcLocked,
+    locked: lockScreen.isLocked(),
     preventSleepActive: sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId),
   }));
 
@@ -893,14 +458,14 @@ function registerIPC() {
     return streamer ? streamer.getStatus() : null;
   });
 
-  ipcMain.handle('airmouse:getDevices', () => airMouseDevices);
+  ipcMain.handle('airmouse:getDevices', () => airInput.getDevices());
   ipcMain.handle('airmouse:refreshDevices', () => {
-    sendBridgeCmd({ cmd: 'listDevices' });
-    return airMouseDevices;
+    bridge.send({ cmd: 'listDevices' });
+    return airInput.getDevices();
   });
   ipcMain.handle('airmouse:setCaptureMode', (_e, enabled) => {
     captureKeyMode = Boolean(enabled);
-    syncBridgeConfig();
+    bridge.syncConfig();
     return captureKeyMode;
   });
   ipcMain.handle('airmouse:toggleIsolation', () => {
@@ -914,10 +479,10 @@ function registerIPC() {
     const x = Math.max(0, Math.min((config.projector.width || 1280) - 1, Math.round(ev.x)));
     const y = Math.max(0, Math.min((config.projector.height || 800) - 1, Math.round(ev.y)));
     if (ev.type === 'mouseMove') {
-      lastCursor = { x, y };
+      airInput.setLastCursor({ x, y });
       whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x, y });
-      pushWhiteboardEvent('whiteboard:cursor', lastCursor);
-      sendBridgeCmd({ cmd: 'setPos', x, y });
+      pushWhiteboardEvent('whiteboard:cursor', airInput.getLastCursor());
+      bridge.send({ cmd: 'setPos', x, y });
     } else if (ev.type === 'mouseDown' || ev.type === 'mouseUp') {
       if (ev.button === 'right') {
         if (ev.type === 'mouseUp') {
@@ -1323,8 +888,8 @@ async function runSmokeTest() {
 
     // PIN Lock verification + lock.html presence check (no fullscreen window opened during smoke test)
     const lockHtmlExists = fs.existsSync(path.join(RENDERER_DIR, 'lock.html'));
-    const wrongPinRes = verifyAndUnlockPin('0000');
-    const rightPinRes = verifyAndUnlockPin(config.system?.pinCode || '1234');
+    const wrongPinRes = lockScreen.verifyPin('0000');
+    const rightPinRes = lockScreen.verifyPin(config.system?.pinCode || '1234');
     console.log('PIN Lock Check:', JSON.stringify({ lockHtmlExists, wrongPinRes, rightPinRes }));
     if (!lockHtmlExists || wrongPinRes.ok !== false || rightPinRes.ok !== true) {
       throw new Error('PIN Lock smoke test failed');
@@ -1389,7 +954,7 @@ app.whenReady().then(() => {
     }
   });
   powerMonitor.on('unlock-screen', () => {
-    syncBridgeConfig();
+    bridge.syncConfig();
     if (streamer) streamer._log('Windows unlocked — AirMouse re-synced');
   });
 
@@ -1417,8 +982,8 @@ app.whenReady().then(() => {
   createWhiteboardWindow();
   if (!IS_SMOKE_TEST) {
     createControlWindow();
-    createTray();
-    startAirMouseBridge();
+    trayManager.create();
+    bridge.start();
 
     // Emergency shortcut to toggle AirMouse isolation so PC mouse/keyboard always stays safe
     globalShortcut.register('CommandOrControl+Shift+M', () => {
@@ -1449,12 +1014,12 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
-  unlockPcScreen();
+  lockScreen.unlock();
   if (sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)) {
     powerSaveBlocker.stop(sleepBlockerId);
     sleepBlockerId = null;
   }
-  stopAirMouseBridge();
+  bridge.stop();
   if (streamer) streamer.stop();
 });
 

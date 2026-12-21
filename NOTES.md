@@ -14,3 +14,8 @@
 - Split `whiteboard.js` (explorer / viewer / annotations) using ES modules.
 - Table-driven preload/IPC; `app.setLoginItemSettings` for autostart.
 - Package with electron-builder; consider electron-updater.
+
+## Progress (branch experimental)
+- Done: table-driven preload, startup.js, paths/config-store/app-protocol, ipc-files/ipc-updater, lock-screen, airmouse-bridge, airmouse-input (+unit tests), tray. main.js 1772 -> ~1030 lines.
+- Tests: `npm test` (unit) and `electron . --smoke-test --no-projector` (full UI, temp profile).
+- Remaining ideas: split whiteboard.js/css, createWhiteboardWindow/createControlWindow into windows.js, electron-builder packaging, README fix.

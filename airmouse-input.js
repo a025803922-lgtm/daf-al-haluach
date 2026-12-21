@@ -1,0 +1,276 @@
+'use strict';
+// Translates raw AirMouse bridge messages (move/button/wheel/key/consumer) into whiteboard actions.
+const fs = require('fs');
+const path = require('path');
+const { app } = require('electron');
+
+function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent, pushControlEvent, getCaptureKeyMode, syncBridgeConfig }) {
+  let lastCursor = { x: 640, y: 400 };
+  let airMouseDevices = [];
+  let lastZoomAt = 0;
+  const wb = () => {
+    const w = getWhiteboardWin();
+    return w && !w.isDestroyed() ? w : null;
+  };
+
+  function vkeyToLabel(vk) {
+    const map = {
+      8: 'Backspace', 9: 'Tab', 13: 'Enter', 27: 'Esc', 32: 'Space',
+      33: 'PageUp', 34: 'PageDown', 35: 'End', 36: 'Home',
+      37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown',
+      112: 'F1', 113: 'F2', 114: 'F3', 115: 'F4', 116: 'F5', 117: 'F6',
+      118: 'F7', 119: 'F8', 120: 'F9', 121: 'F10', 122: 'F11', 123: 'F12',
+      166: 'BrowserBack', 167: 'BrowserForward', 172: 'BrowserHome',
+      173: 'VolumeMute', 174: 'VolumeDown', 175: 'VolumeUp',
+      176: 'MediaNext', 177: 'MediaPrev', 178: 'MediaStop', 179: 'MediaPlayPause',
+    };
+    if (map[vk]) return map[vk];
+    if (vk >= 65 && vk <= 90) return String.fromCharCode(vk);
+    if (vk >= 48 && vk <= 57) return String.fromCharCode(vk);
+    return `VK_${vk}`;
+  }
+
+  const airMouseDebugLines = [];
+  function logAirMouseDebug(obj) {
+    try {
+      const line = `[${new Date().toISOString()}] ${JSON.stringify(obj)}`;
+      airMouseDebugLines.push(line);
+      if (airMouseDebugLines.length > 80) airMouseDebugLines.shift();
+      const logPath = path.join(app.getPath('userData'), 'airmouse-debug.log');
+      fs.writeFileSync(logPath, airMouseDebugLines.join('\n') + '\n', 'utf8');
+    } catch {}
+  }
+
+  let airMousePenSuppressUntil = 0;
+
+  function emitDpad(dir) {
+    let finalDir = dir;
+    if (getConfig()?.airmouse?.swapLeftRight) {
+      finalDir = dir === 'left' ? 'right' : 'left';
+    }
+    pushWhiteboardEvent('whiteboard:airmouse-action', {
+      type: finalDir === 'left' ? 'dpad-left' : 'dpad-right',
+    });
+  }
+
+  function dispatchExtraButton() {
+    const act = getConfig().airmouse.extraButtonAction || 'back';
+    pushWhiteboardEvent('whiteboard:airmouse-action', {
+      type: act === 'fullscreen' ? 'toggle-fullscreen' : act,
+    });
+  }
+
+  function emitZoomDebounced(direction) {
+    const now = Date.now();
+    if (now - lastZoomAt < 120) return;
+    lastZoomAt = now;
+    pushWhiteboardEvent('whiteboard:airmouse-action', { type: direction });
+  }
+
+  function handleBridgeMessage(msg) {
+    if (msg.type === 'ready') {
+      syncBridgeConfig();
+      return;
+    }
+    if (msg.type === 'devices') {
+      airMouseDevices = msg.devices || [];
+      pushControlEvent('control:devices', airMouseDevices);
+      return;
+    }
+    if (msg.type === 'device_detected') {
+      pushControlEvent('control:airmouse-event', {
+        event: 'device_detected',
+        vidPid: msg.vidPid,
+        kind: msg.kind,
+      });
+      return;
+    }
+    if (msg.type === 'move') {
+      lastCursor = { x: msg.x, y: msg.y };
+      if (wb()) {
+        wb().webContents.sendInputEvent({ type: 'mouseMove', x: msg.x, y: msg.y });
+        pushWhiteboardEvent('whiteboard:cursor', lastCursor);
+      }
+      return;
+    }
+    logAirMouseDebug(msg);
+    if (msg.type === 'button') {
+      if (msg.button === 'left' && Date.now() < airMousePenSuppressUntil) {
+        return; // Suppress synthetic click emitted by presenter Ctrl+P/Ctrl+U pen button
+      }
+      lastCursor = { x: msg.x, y: msg.y };
+      if (msg.down) {
+        pushControlEvent('control:airmouse-event', {
+          event: 'button',
+          button: msg.button,
+          x: msg.x,
+          y: msg.y,
+          fromAirMouse: true,
+        });
+      }
+      if (wb()) {
+        if (msg.down) {
+          wb().webContents.sendInputEvent({ type: 'mouseMove', x: msg.x, y: msg.y });
+          pushWhiteboardEvent('whiteboard:cursor', lastCursor);
+        }
+        if (msg.button === 'right') {
+          if (!msg.down) {
+            pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'right-click', x: msg.x, y: msg.y });
+          }
+        } else if (msg.button === 'x1') {
+          if (!msg.down) {
+            pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-left' });
+          }
+        } else if (msg.button === 'x2') {
+          if (!msg.down) {
+            pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-right' });
+          }
+        } else {
+          wb().webContents.sendInputEvent({
+            type: msg.down ? 'mouseDown' : 'mouseUp',
+            x: msg.x,
+            y: msg.y,
+            button: msg.button,
+            clickCount: 1,
+          });
+          pushWhiteboardEvent('whiteboard:cursor-click', { button: msg.button, down: msg.down, x: msg.x, y: msg.y });
+        }
+      }
+      return;
+    }
+    if (msg.type === 'wheel') {
+      pushControlEvent('control:airmouse-event', {
+        event: 'wheel',
+        delta: msg.delta,
+        fromAirMouse: true,
+      });
+      if (wb()) {
+        pushWhiteboardEvent('whiteboard:airmouse-action', {
+          type: msg.delta > 0 ? 'scroll-up' : 'scroll-down',
+          amount: Math.abs(msg.delta),
+          source: 'wheel',
+        });
+      }
+      return;
+    }
+    if (msg.type === 'hwheel') {
+      pushControlEvent('control:airmouse-event', {
+        event: 'hwheel',
+        delta: msg.delta,
+        fromAirMouse: true,
+      });
+      if (wb()) {
+        pushWhiteboardEvent('whiteboard:airmouse-action', {
+          type: msg.delta < 0 ? 'dpad-left' : 'dpad-right',
+        });
+      }
+      return;
+    }
+    if (msg.type === 'consumer') {
+      const ev = {
+        event: 'consumer',
+        usage: msg.usage,
+        name: msg.name,
+        rawHex: msg.rawHex || '',
+        fromAirMouse: msg.fromAirMouse,
+        vidPid: msg.vidPid,
+      };
+      pushControlEvent('control:airmouse-event', ev);
+      if (getCaptureKeyMode()) return;
+      if (Number(getConfig().airmouse.fullscreenConsumerUsage) > 0 && Number(msg.usage) === Number(getConfig().airmouse.fullscreenConsumerUsage)) {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
+        return;
+      }
+      if (msg.name === 'VolumeUp') {
+        emitZoomDebounced('zoom-in');
+      } else if (msg.name === 'VolumeDown') {
+        emitZoomDebounced('zoom-out');
+      } else if (msg.name === 'ChannelUp') {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-up' });
+      } else if (msg.name === 'ChannelDown') {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-down' });
+      } else if (msg.name === 'PrevTrack') {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-left' });
+      } else if (msg.name === 'NextTrack') {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'dpad-right' });
+      } else if (msg.name === 'Home' || msg.name === 'Back') {
+        dispatchExtraButton();
+      }
+      return;
+    }
+    if (msg.type === 'key' && msg.down) {
+      const vk = Number(msg.vkey);
+      const label = vkeyToLabel(vk);
+      pushControlEvent('control:airmouse-event', {
+        event: 'key',
+        vkey: vk,
+        label,
+        fromAirMouse: msg.fromAirMouse,
+        vidPid: msg.vidPid,
+      });
+      if (getCaptureKeyMode()) return;
+
+      if (vk === 175) {
+        emitZoomDebounced('zoom-in');
+        return;
+      }
+      if (vk === 174) {
+        emitZoomDebounced('zoom-out');
+        return;
+      }
+      if (vk === Number(getConfig().airmouse.fullscreenVKey) || vk === 122) {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
+        return;
+      }
+      if (!msg.fromAirMouse) return;
+
+      if (vk === 33 || vk === 38) {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-up' });
+      } else if (vk === 34 || vk === 40) {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'scroll-down' });
+      } else if (vk === 37 || vk === 177) {
+        emitDpad('left');
+      } else if (vk === 39 || vk === 176 || vk === 167) {
+        emitDpad('right');
+      } else if (vk === 80) {
+        // AirMouse presenter button (Ctrl+P -> synthetic click -> Ctrl+U)
+        airMousePenSuppressUntil = Date.now() + 1500;
+        emitDpad('left');
+      } else if (vk === 85) {
+        // Release of presenter Ctrl+P/Ctrl+U button
+        airMousePenSuppressUntil = 0;
+      } else if (vk === 69) {
+        // AirMouse presenter button (E = PowerPoint Erase)
+        emitDpad('right');
+      } else if (vk === 8) {
+        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'back' });
+      } else if (vk === 116 || vk === 27 || vk === 166 || vk === 172 || vk === 36) {
+        // Presenter fullscreen button alternates Shift+F5 (VK 116) and Esc (VK 27)
+        dispatchExtraButton();
+      } else if (vk === 13) {
+        // AirMouse OK/Enter clicks at current cursor
+        if (wb()) {
+          wb().webContents.sendInputEvent({
+            type: 'mouseDown', x: lastCursor.x, y: lastCursor.y, button: 'left', clickCount: 1,
+          });
+          setTimeout(() => {
+            if (wb()) {
+              wb().webContents.sendInputEvent({
+                type: 'mouseUp', x: lastCursor.x, y: lastCursor.y, button: 'left', clickCount: 1,
+              });
+            }
+          }, 40);
+        }
+      }
+    }
+  }
+
+  return {
+    handleBridgeMessage,
+    getLastCursor: () => lastCursor,
+    setLastCursor: (c) => { lastCursor = c; },
+    getDevices: () => airMouseDevices,
+  };
+}
+
+module.exports = { createAirMouseInput };
