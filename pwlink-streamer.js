@@ -213,6 +213,7 @@ class PwLinkStreamer extends EventEmitter {
     this._rfbSocket = null;
     this._sessionStartAt = 0;
     this._backoffMs = 1000;
+    this._sessionId = 0; // bumped on every teardown/start so events from old sessions are ignored
 
     this.stats = {
       frames: 0,
@@ -349,6 +350,7 @@ class PwLinkStreamer extends EventEmitter {
   }
 
   _teardownSession() {
+    this._sessionId++; // invalidate any late events (close/error/timers) of the session being torn down
     this._connected = false;
     this._pendingReqs = [];
     this._waitingDrain = false;
@@ -450,11 +452,14 @@ class PwLinkStreamer extends EventEmitter {
     this._setStatus('connecting', `Connecting to ${this.host}...`);
     this._sessionStartAt = 0;
 
+    const sid = ++this._sessionId;
     let sessionClosed = false;
     const failOnce = (reason) => {
       if (sessionClosed) return;
       sessionClosed = true;
       clearTimeout(dialbackTimer);
+      // A newer session (manual reconnect / config change) already replaced this one: do nothing.
+      if (sid !== this._sessionId) return;
       this._scheduleReconnect(reason);
     };
 
@@ -464,7 +469,7 @@ class PwLinkStreamer extends EventEmitter {
 
     // 1. Start listening on RFB_PORT BEFORE announcing
     const srv = net.createServer((sock) => {
-      if (sessionClosed || this._rfbSocket) {
+      if (sessionClosed || sid !== this._sessionId || this._rfbSocket) {
         try { sock.destroy(); } catch {}
         return;
       }
@@ -533,7 +538,7 @@ class PwLinkStreamer extends EventEmitter {
 
     this._rfbServer = srv;
     srv.listen(this.rfbPort, '0.0.0.0', () => {
-      if (sessionClosed) return;
+      if (sessionClosed || sid !== this._sessionId) return;
       // 2. Connect to projector control port 5500
       const ctrl = net.createConnection({ host: this.host, port: this.ctrlPort });
       this._ctrlSocket = ctrl;
