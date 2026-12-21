@@ -9,7 +9,7 @@ git commit -m "%MSG%"
 if errorlevel 1 (
   echo No new changes to commit.
 ) else (
-  git push origin main
+  git push -u origin experimental
 )
 pause
 popd

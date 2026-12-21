@@ -2,74 +2,75 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Renderer API name -> IPC channel (request/response, handled in main.js).
+const INVOKE = {
+  getConfig: 'config:get',
+  saveConfig: 'config:save',
+  getHomeData: 'fs:getHomeData',
+  listDir: 'fs:listDir',
+  validatePath: 'fs:validatePath',
+  readFileBytes: 'fs:readFileBytes',
+  openWordAsPdf: 'fs:openWordAsPdf',
+  getAnnotations: 'annotations:get',
+  saveAnnotations: 'annotations:save',
+  detectWordEngines: 'word:detectEngines',
+  clearWordCache: 'word:clearCache',
+  browseExe: 'system:browseExe',
+  checkForUpdates: 'updater:check',
+  installUpdate: 'updater:install',
+  getProjectorStatus: 'projector:getStatus',
+  getProjectorFrozen: 'projector:getFrozen',
+  setProjectorFrozen: 'projector:setFrozen',
+  reconnectProjector: 'projector:reconnectNow',
+  stopProjector: 'projector:stop',
+  startProjector: 'projector:start',
+  getAirMouseDevices: 'airmouse:getDevices',
+  refreshAirMouseDevices: 'airmouse:refreshDevices',
+  setAirMouseCaptureMode: 'airmouse:setCaptureMode',
+  toggleAirMouseIsolation: 'airmouse:toggleIsolation',
+  sendPreviewInput: 'preview:input',
+  sendWhiteboardAction: 'whiteboard:sendAction',
+  getAppVersion: 'system:getVersion',
+  isSmokeTest: 'system:isSmokeTest',
+  lockPcScreen: 'system:lockPc',
+  unlockWithPin: 'system:unlockPin',
+  getLockState: 'system:getLockState',
+  browseFolder: 'system:browseFolder',
+  getStartupStatus: 'system:getStartupStatus',
+  setStartup: 'system:setStartup',
+  exitApp: 'system:exitApp',
+};
+
+// Renderer API name -> channel pushed from main (returns an unsubscribe function).
+const EVENTS = {
+  onCursor: 'whiteboard:cursor',
+  onCursorClick: 'whiteboard:cursor-click',
+  onAirmouseAction: 'whiteboard:airmouse-action',
+  onWhiteboardConfig: 'whiteboard:config-updated',
+  onWhiteboardProjectorStatus: 'whiteboard:projector-status',
+  onWhiteboardFreezeState: 'whiteboard:freeze-state',
+  onPreviewFrame: 'control:preview-frame',
+  onFreezeState: 'control:freeze-state',
+  onProjectorStatus: 'control:projector-status',
+  onProjectorLog: 'control:projector-log',
+  onDevices: 'control:devices',
+  onAirMouseEvent: 'control:airmouse-event',
+  onControlConfig: 'control:config-updated',
+  onUpdateStatus: 'control:update-status',
+};
+
 function subscribe(channel, handler) {
   const listener = (_event, payload) => handler(payload);
   ipcRenderer.on(channel, listener);
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
-contextBridge.exposeInMainWorld('classroomAPI', {
-  // Config
-  getConfig: () => ipcRenderer.invoke('config:get'),
-  saveConfig: (patch) => ipcRenderer.invoke('config:save', patch),
+const api = {};
+for (const [name, channel] of Object.entries(INVOKE)) {
+  api[name] = (...args) => ipcRenderer.invoke(channel, ...args);
+}
+for (const [name, channel] of Object.entries(EVENTS)) {
+  api[name] = (cb) => subscribe(channel, cb);
+}
 
-  // Filesystem (local, USB, mapped & UNC network shares)
-  getHomeData: () => ipcRenderer.invoke('fs:getHomeData'),
-  listDir: (dirPath) => ipcRenderer.invoke('fs:listDir', dirPath),
-  validatePath: (targetPath) => ipcRenderer.invoke('fs:validatePath', targetPath),
-  readFileBytes: (filePath) => ipcRenderer.invoke('fs:readFileBytes', filePath),
-  openWordAsPdf: (filePath) => ipcRenderer.invoke('fs:openWordAsPdf', filePath),
-  getAnnotations: (filePath) => ipcRenderer.invoke('annotations:get', filePath),
-  saveAnnotations: (filePath, list) => ipcRenderer.invoke('annotations:save', filePath, list),
-  detectWordEngines: () => ipcRenderer.invoke('word:detectEngines'),
-  clearWordCache: () => ipcRenderer.invoke('word:clearCache'),
-  browseExe: () => ipcRenderer.invoke('system:browseExe'),
-  checkForUpdates: (repo) => ipcRenderer.invoke('updater:check', repo),
-  installUpdate: (repo) => ipcRenderer.invoke('updater:install', repo),
-
-  // Projector streamer
-  getProjectorStatus: () => ipcRenderer.invoke('projector:getStatus'),
-  getProjectorFrozen: () => ipcRenderer.invoke('projector:getFrozen'),
-  setProjectorFrozen: (enable) => ipcRenderer.invoke('projector:setFrozen', enable),
-  reconnectProjector: () => ipcRenderer.invoke('projector:reconnectNow'),
-  stopProjector: () => ipcRenderer.invoke('projector:stop'),
-  startProjector: () => ipcRenderer.invoke('projector:start'),
-
-  // AirMouse bridge
-  getAirMouseDevices: () => ipcRenderer.invoke('airmouse:getDevices'),
-  refreshAirMouseDevices: () => ipcRenderer.invoke('airmouse:refreshDevices'),
-  setAirMouseCaptureMode: (enabled) => ipcRenderer.invoke('airmouse:setCaptureMode', enabled),
-  toggleAirMouseIsolation: () => ipcRenderer.invoke('airmouse:toggleIsolation'),
-
-  // Control window preview interaction
-  sendPreviewInput: (ev) => ipcRenderer.invoke('preview:input', ev),
-  sendWhiteboardAction: (action) => ipcRenderer.invoke('whiteboard:sendAction', action),
-
-  // System
-  getAppVersion: () => ipcRenderer.invoke('system:getVersion'),
-  isSmokeTest: () => ipcRenderer.invoke('system:isSmokeTest'),
-  lockPcScreen: () => ipcRenderer.invoke('system:lockPc'),
-  unlockWithPin: (pin) => ipcRenderer.invoke('system:unlockPin', pin),
-  getLockState: () => ipcRenderer.invoke('system:getLockState'),
-  browseFolder: () => ipcRenderer.invoke('system:browseFolder'),
-  getStartupStatus: () => ipcRenderer.invoke('system:getStartupStatus'),
-  setStartup: (enable) => ipcRenderer.invoke('system:setStartup', enable),
-  exitApp: () => ipcRenderer.invoke('system:exitApp'),
-
-  // Events
-  onCursor: (cb) => subscribe('whiteboard:cursor', cb),
-  onCursorClick: (cb) => subscribe('whiteboard:cursor-click', cb),
-  onAirmouseAction: (cb) => subscribe('whiteboard:airmouse-action', cb),
-  onWhiteboardConfig: (cb) => subscribe('whiteboard:config-updated', cb),
-  onWhiteboardProjectorStatus: (cb) => subscribe('whiteboard:projector-status', cb),
-  onWhiteboardFreezeState: (cb) => subscribe('whiteboard:freeze-state', cb),
-
-  onPreviewFrame: (cb) => subscribe('control:preview-frame', cb),
-  onFreezeState: (cb) => subscribe('control:freeze-state', cb),
-  onProjectorStatus: (cb) => subscribe('control:projector-status', cb),
-  onProjectorLog: (cb) => subscribe('control:projector-log', cb),
-  onDevices: (cb) => subscribe('control:devices', cb),
-  onAirMouseEvent: (cb) => subscribe('control:airmouse-event', cb),
-  onControlConfig: (cb) => subscribe('control:config-updated', cb),
-  onUpdateStatus: (cb) => subscribe('control:update-status', cb),
-});
+contextBridge.exposeInMainWorld('classroomAPI', api);

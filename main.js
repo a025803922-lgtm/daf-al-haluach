@@ -3,12 +3,13 @@
 const { app, BrowserWindow, ipcMain, protocol, globalShortcut, Tray, Menu, nativeImage, dialog, powerSaveBlocker, powerMonitor, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn, execFile } = require('child_process');
+const { spawn } = require('child_process');
 
 const { PwLinkStreamer, checkJpegIsBaseline420 } = require('./pwlink-streamer');
 const fsService = require('./fs-service');
 const { convertWordToPdf, detectEngines } = require('./doc-converter');
 const updater = require('./updater');
+const { getStartupStatus, setStartupEnabled } = require('./startup');
 
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 const NO_PROJECTOR = process.argv.includes('--no-projector');
@@ -969,38 +970,6 @@ function toggleAirMouseIsolation() {
   updateTrayMenu();
   pushControlEvent('control:config-updated', config);
   pushWhiteboardEvent('whiteboard:config-updated', config);
-}
-
-function getStartupShortcutPath() {
-  return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Daf Al HaLuach.lnk');
-}
-
-function getStartupStatus() {
-  return fs.existsSync(getStartupShortcutPath());
-}
-
-function setStartupEnabled(enable) {
-  return new Promise((resolve) => {
-    const lnkPath = getStartupShortcutPath();
-    if (!enable) {
-      try {
-        if (fs.existsSync(lnkPath)) fs.unlinkSync(lnkPath);
-        resolve({ ok: true, enabled: false });
-      } catch (err) {
-        resolve({ ok: false, error: err.message });
-      }
-      return;
-    }
-    const exeLauncher = path.join(__dirname, 'DafAlHaLuach.exe');
-    const targetPath = fs.existsSync(exeLauncher) ? exeLauncher : path.join(__dirname, 'Launch Classroom Projector.bat');
-    const esc = (s) => s.replace(/'/g, "''");
-    const iconPart = fs.existsSync(ICON_ICO) ? ` $s.IconLocation = '${esc(ICON_ICO)}';` : '';
-    const ps = `$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('${esc(lnkPath)}'); $s.TargetPath = '${esc(targetPath)}'; $s.WorkingDirectory = '${esc(__dirname)}'; $s.WindowStyle = 7;${iconPart} $s.Save()`;
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true }, (err) => {
-      if (err) resolve({ ok: false, error: err.message });
-      else resolve({ ok: true, enabled: true });
-    });
-  });
 }
 
 function registerIPC() {
