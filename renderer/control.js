@@ -263,7 +263,8 @@ function renderProjectorStatus(st) {
   els.stReqs.textContent = String(st.stats?.reqs ?? 0);
   els.stRecon.textContent = String(st.stats?.reconnects ?? 0);
   els.stFps.textContent = String(st.stats?.fps ?? 0);
-  els.previewMeta.textContent = `${st.width || 1280}×${st.height || 800} · ${st.stats?.fps ?? 0} FPS`;
+  const baseMeta = `${st.width || 1280}×${st.height || 800} · ${st.stats?.fps ?? 0} FPS`;
+  els.previewMeta.textContent = isFrozen ? `${baseMeta} · ${t('frozenBadge')}` : baseMeta;
   if (Array.isArray(st.logs)) {
     els.projLogs.textContent = st.logs.slice(-25).join('\n');
     els.projLogs.scrollTop = els.projLogs.scrollHeight;
@@ -284,6 +285,16 @@ document.getElementById('btn-exit').addEventListener('click', () => api.exitApp(
 
 // Projector controls
 els.projQuality.addEventListener('input', () => { els.projQVal.textContent = els.projQuality.value; });
+els.projQuality.addEventListener('change', async () => {
+  config = await api.saveConfig({ projector: { jpegQuality: Number(els.projQuality.value) } });
+});
+els.projAuto.addEventListener('change', async () => {
+  config = await api.saveConfig({ projector: { autoConnect: els.projAuto.checked } });
+});
+els.projRes.addEventListener('change', async () => {
+  const [w, h] = els.projRes.value.split('x').map(Number);
+  config = await api.saveConfig({ projector: { width: w, height: h } });
+});
 document.getElementById('btn-save-proj').addEventListener('click', async () => {
   const [w, h] = els.projRes.value.split('x').map(Number);
   config = await api.saveConfig({

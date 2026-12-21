@@ -256,13 +256,15 @@ function lockPcScreen() {
       y: d.bounds.y,
       width: d.bounds.width,
       height: d.bounds.height,
+      kiosk: true,
       fullscreen: true,
       alwaysOnTop: true,
       frame: false,
-      resizable: false,
       movable: false,
       minimizable: false,
-      skipTaskbar: !isPrimary,
+      skipTaskbar: true,
+      autoHideMenuBar: true,
+      show: false,
       backgroundColor: '#020617',
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
@@ -270,17 +272,30 @@ function lockPcScreen() {
         nodeIntegration: false,
       },
     });
-    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setAlwaysOnTop(true, 'screen-saver', 1);
     win.on('close', (e) => {
       if (isPcLocked && !isQuitting) e.preventDefault();
     });
-    win.loadURL(isPrimary ? 'app://local/lock.html' : 'app://local/lock.html?secondary=1');
     if (isPrimary) {
-      win.once('ready-to-show', () => {
-        win.show();
-        win.focus();
+      win.on('blur', () => {
+        if (isPcLocked && !win.isDestroyed()) {
+          win.setAlwaysOnTop(true, 'screen-saver', 1);
+          win.moveTop();
+        }
       });
     }
+    win.once('ready-to-show', () => {
+      win.setBounds(d.bounds);
+      win.setFullScreen(true);
+      win.setKiosk(true);
+      win.setAlwaysOnTop(true, 'screen-saver', 1);
+      win.show();
+      if (isPrimary) {
+        win.moveTop();
+        win.focus();
+      }
+    });
+    win.loadURL(isPrimary ? 'app://local/lock.html' : 'app://local/lock.html?secondary=1');
     lockWins.push(win);
   });
   if (streamer) streamer._log('PC Monitor PIN Lock ENABLED (AirMouse stays active)');
@@ -293,7 +308,10 @@ function unlockPcScreen() {
   lockWins = [];
   for (const w of wins) {
     try {
-      if (w && !w.isDestroyed()) w.destroy();
+      if (w && !w.isDestroyed()) {
+        try { w.setKiosk(false); w.setFullScreen(false); } catch {}
+        w.destroy();
+      }
     } catch {}
   }
   if (streamer && wins.length > 0) streamer._log('PC Monitor PIN Lock UNLOCKED');
@@ -976,6 +994,7 @@ function registerIPC() {
   ipcMain.handle('config:save', (_e, patch) => {
     const prevW = config.projector.width;
     const prevH = config.projector.height;
+    const prevQ = config.projector.jpegQuality;
     config = deepMerge(config, patch || {});
     saveConfig();
     if (streamer) {
@@ -988,6 +1007,9 @@ function registerIPC() {
     }
     if (whiteboardWin && !whiteboardWin.isDestroyed() && (config.projector.width !== prevW || config.projector.height !== prevH)) {
       whiteboardWin.setContentSize(Number(config.projector.width) || 1280, Number(config.projector.height) || 800);
+    }
+    if (config.projector.jpegQuality !== prevQ && triggerWhiteboardCapture) {
+      triggerWhiteboardCapture();
     }
     syncBridgeConfig();
     syncSleepBlocker();
