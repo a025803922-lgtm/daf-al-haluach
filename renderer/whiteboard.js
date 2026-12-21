@@ -1,3 +1,4 @@
+import { createOverlays } from './overlays.js';
 import { PdfViewer, HIGHLIGHT_COLORS, renderPdfThumbnail } from './pdf-viewer.js';
 
 const api = window.classroomAPI;
@@ -70,15 +71,17 @@ let lastEntries = [];
 let openTabs = [];
 let activeTabId = null;
 let nextTabSeq = 1;
-let spotlightOn = false;
-const SPOTLIGHT_SIZES = [110, 175, 250];
-let spotlightSizeIdx = 1;
-let spotlightY = 380;
-let laserOn = false;
-const laserPoints = [];
-let laserDots = [];
-let blackoutOn = false;
 let isFrozen = false;
+const overlays = createOverlays({
+  els,
+  api,
+  t,
+  showToast: (...a) => showToast(...a),
+  syncUI: () => syncHighlightUI(),
+  getMode: () => mode,
+  isFrozen: () => isFrozen,
+  getPdfViewer: () => pdfViewer,
+});
 let selectedLetter = null;
 let folderEntriesRaw = [];
 let thumbRunToken = 0;
@@ -348,7 +351,7 @@ function switchMode(newMode) {
   els.pdfPageControls.classList.toggle('hidden', newMode !== 'pdf');
   els.pdfHlSep?.classList.toggle('hidden', newMode !== 'pdf');
   els.pdfHlControls?.classList.toggle('hidden', newMode !== 'pdf');
-  els.spotlightOverlay?.classList.toggle('hidden', !(spotlightOn && newMode === 'pdf'));
+  els.spotlightOverlay?.classList.toggle('hidden', !(overlays.spotlightOn && newMode === 'pdf'));
   if (newMode !== 'explorer') {
     els.letterJumpBar?.classList.add('hidden');
   }
@@ -963,7 +966,7 @@ function openQuickMenu() {
         { label: `↑ ${t('up')}`, action: () => goUp() },
         { label: showAllFiles ? t('docsAndPdfs') : t('allFiles'), action: () => toggleFilter() },
         { label: isFrozen ? `❄ ${t('unfreezeScreen')}` : `❄ ${t('freezeScreen')}`, action: () => toggleFreeze() },
-        { label: `⬛ ${t('blackScreen')}`, action: () => setBlackout(!blackoutOn) },
+        { label: `⬛ ${t('blackScreen')}`, action: () => overlays.setBlackout(!overlays.blackoutOn) },
         { label: `⟳ ${t('refresh')}`, action: () => refreshCurrent() },
       ]
     : [
@@ -979,13 +982,13 @@ function openQuickMenu() {
           { label: `⌫ ${pdfViewer.highlightTool === 'erase' ? t('eraseOn') : t('eraseOff')}`, action: () => toggleHighlightTool('erase') },
           { label: `↶ ${t('undoHighlight')}`, action: () => handleAction('undo-highlight') },
           { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
-          { label: `🔦 ${spotlightOn ? t('spotlightOn') : t('spotlightOff')}`, action: () => setSpotlight(!spotlightOn) },
-          ...(spotlightOn ? [{ label: `↕ ${t('spotlightSize')}`, action: () => cycleSpotlightSize() }] : []),
+          { label: `🔦 ${overlays.spotlightOn ? t('spotlightOn') : t('spotlightOff')}`, action: () => overlays.setSpotlight(!overlays.spotlightOn) },
+          ...(overlays.spotlightOn ? [{ label: `↕ ${t('spotlightSize')}`, action: () => overlays.cycleSpotlightSize() }] : []),
           { label: `◐ ${t('inkDarknessMenu')}: ${Number(config?.explorer?.inkDarkness ?? 35)}%`, action: () => cycleInkDarkness() },
         ] : []),
-        { label: `🔴 ${laserOn ? t('laserOn') : t('laserOff')}`, action: () => setLaser(!laserOn) },
+        { label: `🔴 ${overlays.laserOn ? t('laserOn') : t('laserOff')}`, action: () => overlays.setLaser(!overlays.laserOn) },
         { label: isFrozen ? `❄ ${t('unfreezeScreen')}` : `❄ ${t('freezeScreen')}`, action: () => toggleFreeze() },
-        { label: `⬛ ${t('blackScreen')}`, action: () => setBlackout(!blackoutOn) },
+        { label: `⬛ ${t('blackScreen')}`, action: () => overlays.setBlackout(!overlays.blackoutOn) },
         { label: `← ${t('backToFiles')}`, action: () => switchMode('explorer') },
         ...(openTabs.length > 1 ? [{ label: `⇄ ${t('nextTab')}`, action: () => cycleNextTab() }] : []),
         ...(activeTabId ? [{ label: `× ${t('closeTab')}`, action: () => closeTab(activeTabId) }] : []),
@@ -1056,20 +1059,20 @@ function syncHighlightUI() {
   els.btnHighlight?.classList.toggle('active', tool === 'text');
   els.btnBoxHighlight?.classList.toggle('active', tool === 'box');
   els.btnHlErase?.classList.toggle('active', tool === 'erase');
-  els.btnSpotlight?.classList.toggle('active', spotlightOn);
-  els.btnLaser?.classList.toggle('active', laserOn);
-  els.btnBlackout?.classList.toggle('active', blackoutOn);
+  els.btnSpotlight?.classList.toggle('active', overlays.spotlightOn);
+  els.btnLaser?.classList.toggle('active', overlays.laserOn);
+  els.btnBlackout?.classList.toggle('active', overlays.blackoutOn);
   els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
     sw.classList.toggle('active', sw.dataset.hlColor === colKey);
   });
   els.cursor.classList.toggle('highlight-active', mode === 'pdf' && (tool === 'text' || tool === 'box'));
   els.cursor.classList.toggle('cursor-erase', mode === 'pdf' && tool === 'erase');
-  els.cursor.classList.toggle('cursor-laser', laserOn && !(mode === 'pdf' && tool));
+  els.cursor.classList.toggle('cursor-laser', overlays.laserOn && !(mode === 'pdf' && tool));
 }
 
 function toggleHighlightTool(tool) {
   const next = pdfViewer.highlightTool === tool ? null : tool;
-  if (next && laserOn) setLaser(false);
+  if (next && overlays.laserOn) overlays.setLaser(false);
   pdfViewer.setHighlightTool(next);
   syncHighlightUI();
   if (next === 'text') showToast(t('highlightOnToast'), 1800);
@@ -1081,81 +1084,6 @@ function toggleHighlightTool(tool) {
 function setHighlightColor(colorKey) {
   if (!HIGHLIGHT_COLORS[colorKey]) return;
   pdfViewer.setHighlightColor(colorKey);
-  syncHighlightUI();
-}
-
-function updateSpotlightPos(y) {
-  if (typeof y === 'number') spotlightY = y;
-  if (!spotlightOn || !els.spotlightOverlay) return;
-  const bandH = SPOTLIGHT_SIZES[spotlightSizeIdx] || 175;
-  const totalH = window.innerHeight || 800;
-  const topH = Math.max(0, Math.min(totalH - bandH, Math.round(spotlightY - bandH / 2)));
-  const botH = Math.max(0, totalH - topH - bandH);
-  els.spotlightTop.style.height = `${topH}px`;
-  els.spotlightBand.style.height = `${bandH}px`;
-  els.spotlightBottom.style.height = `${botH}px`;
-}
-
-function setSpotlight(enable) {
-  spotlightOn = Boolean(enable);
-  els.spotlightOverlay?.classList.toggle('hidden', !(spotlightOn && mode === 'pdf'));
-  if (spotlightOn) updateSpotlightPos(spotlightY);
-  syncHighlightUI();
-}
-
-function cycleSpotlightSize() {
-  spotlightSizeIdx = (spotlightSizeIdx + 1) % SPOTLIGHT_SIZES.length;
-  updateSpotlightPos(spotlightY);
-  showToast(`${t('spotlightSize')}: ${SPOTLIGHT_SIZES[spotlightSizeIdx]}px`, 900);
-}
-
-function ensureLaserDots() {
-  if (laserDots.length > 0 || !els.laserTrail) return;
-  for (let i = 0; i < 6; i++) {
-    const d = document.createElement('div');
-    d.className = 'laser-dot';
-    d.style.opacity = '0';
-    els.laserTrail.appendChild(d);
-    laserDots.push(d);
-  }
-}
-
-function pushLaserTrail(x, y) {
-  if (!laserOn) return;
-  ensureLaserDots();
-  laserPoints.unshift({ x, y });
-  if (laserPoints.length > 6) laserPoints.length = 6;
-  for (let i = 0; i < laserDots.length; i++) {
-    const p = laserPoints[i];
-    if (!p) {
-      laserDots[i].style.opacity = '0';
-      continue;
-    }
-    const scale = 1 - i * 0.14;
-    laserDots[i].style.transform = `translate(${p.x}px, ${p.y}px) scale(${scale})`;
-    laserDots[i].style.opacity = String(Math.max(0, 0.55 - i * 0.09));
-  }
-}
-
-function setLaser(enable) {
-  laserOn = Boolean(enable);
-  if (laserOn && pdfViewer.highlightTool) {
-    pdfViewer.setHighlightTool(null);
-  }
-  if (!laserOn) {
-    laserPoints.length = 0;
-    for (const d of laserDots) d.style.opacity = '0';
-  }
-  els.laserTrail?.classList.toggle('hidden', !laserOn);
-  syncHighlightUI();
-}
-
-function setBlackout(enable) {
-  blackoutOn = Boolean(enable);
-  if (blackoutOn && isFrozen && api.setProjectorFrozen) {
-    api.setProjectorFrozen(false);
-  }
-  els.blackoutOverlay?.classList.toggle('hidden', !blackoutOn);
   syncHighlightUI();
 }
 
@@ -1263,16 +1191,16 @@ async function handleAction(type, payload = {}) {
       if (payload.color) setHighlightColor(payload.color);
       break;
     case 'toggle-spotlight':
-      setSpotlight(!spotlightOn);
+      overlays.setSpotlight(!overlays.spotlightOn);
       break;
     case 'cycle-spotlight-size':
-      cycleSpotlightSize();
+      overlays.cycleSpotlightSize();
       break;
     case 'toggle-laser':
-      setLaser(!laserOn);
+      overlays.setLaser(!overlays.laserOn);
       break;
     case 'toggle-blackout':
-      setBlackout(!blackoutOn);
+      overlays.setBlackout(!overlays.blackoutOn);
       break;
     case 'toggle-freeze':
       toggleFreeze();
@@ -1291,8 +1219,8 @@ async function handleAction(type, payload = {}) {
       }
       break;
     case 'right-click':
-      if (blackoutOn) {
-        setBlackout(false);
+      if (overlays.blackoutOn) {
+        overlays.setBlackout(false);
         return;
       }
       if (!els.quickMenuOverlay.classList.contains('hidden')) {
@@ -1355,12 +1283,12 @@ els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
 els.btnHlErase?.addEventListener('click', () => toggleHighlightTool('erase'));
 document.getElementById('btn-hl-undo')?.addEventListener('click', () => handleAction('undo-highlight'));
 document.getElementById('btn-hl-clear')?.addEventListener('click', () => handleAction('clear-highlights'));
-els.btnSpotlight?.addEventListener('click', () => setSpotlight(!spotlightOn));
-els.btnLaser?.addEventListener('click', () => setLaser(!laserOn));
-els.btnBlackout?.addEventListener('click', () => setBlackout(!blackoutOn));
-els.blackoutOverlay?.addEventListener('click', () => setBlackout(false));
+els.btnSpotlight?.addEventListener('click', () => overlays.setSpotlight(!overlays.spotlightOn));
+els.btnLaser?.addEventListener('click', () => overlays.setLaser(!overlays.laserOn));
+els.btnBlackout?.addEventListener('click', () => overlays.setBlackout(!overlays.blackoutOn));
+els.blackoutOverlay?.addEventListener('click', () => overlays.setBlackout(false));
 els.pdfView?.addEventListener('mousemove', (e) => {
-  if (spotlightOn) updateSpotlightPos(e.clientY);
+  if (overlays.spotlightOn) overlays.updateSpotlightPos(e.clientY);
 });
 document.getElementById('btn-exp-scroll-up').addEventListener('click', () => handleAction('scroll-up'));
 document.getElementById('btn-exp-scroll-down').addEventListener('click', () => handleAction('scroll-down'));
@@ -1373,8 +1301,8 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 // Virtual AirMouse cursor updates
 api.onCursor(({ x, y }) => {
   els.cursor.style.transform = `translate(${x}px, ${y}px)`;
-  if (spotlightOn) updateSpotlightPos(y);
-  if (laserOn) pushLaserTrail(x, y);
+  if (overlays.spotlightOn) overlays.updateSpotlightPos(y);
+  if (overlays.laserOn) overlays.pushLaserTrail(x, y);
   if (pureFullscreen) {
     const winW = window.innerWidth || 1280;
     if (x >= winW - 22) els.fsRestoreTab.classList.remove('hidden');
@@ -1425,9 +1353,9 @@ window.__wbTest = {
     currentPath,
     pureFullscreen,
     lang: getLang(),
-    spotlightOn,
-    laserOn,
-    blackoutOn,
+    spotlightOn: overlays.spotlightOn,
+    laserOn: overlays.laserOn,
+    blackoutOn: overlays.blackoutOn,
     frozen: isFrozen,
     letterJumpCount: els.letterJumpBar ? els.letterJumpBar.querySelectorAll('.letter-btn').length : 0,
     homeBtnText: document.getElementById('btn-home').textContent.trim(),
