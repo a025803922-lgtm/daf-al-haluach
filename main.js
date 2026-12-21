@@ -9,18 +9,15 @@ const { PwLinkStreamer, checkJpegIsBaseline420 } = require('./pwlink-streamer');
 const fsService = require('./fs-service');
 const { convertWordToPdf, detectEngines } = require('./doc-converter');
 const updater = require('./updater');
+const configStore = require('./config-store');
+const { DEFAULT_CONFIG, deepMerge } = configStore;
+const { registerAppProtocol } = require('./app-protocol');
 const { getStartupStatus, setStartupEnabled } = require('./startup');
 
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 const NO_PROJECTOR = process.argv.includes('--no-projector');
 const APP_VERSION = require('./package.json').version || '1.0.0';
-const RENDERER_DIR = path.join(__dirname, 'renderer');
-const PDFJS_DIR = path.join(__dirname, 'node_modules', 'pdfjs-dist');
-const ASSETS_DIR = path.join(__dirname, 'assets');
-const SAMPLE_DIR = path.join(__dirname, 'sample-pdfs');
-const BRIDGE_EXE = path.join(__dirname, 'airmouse-bridge', 'AirMouseBridge.exe');
-const ICON_PNG = path.join(ASSETS_DIR, 'icon.png');
-const ICON_ICO = path.join(ASSETS_DIR, 'icon.ico');
+const { RENDERER_DIR, PDFJS_DIR, ASSETS_DIR, SAMPLE_DIR, BRIDGE_EXE, ICON_PNG, ICON_ICO } = require('./paths');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -40,101 +37,6 @@ app.disableHardwareAcceleration();
 // Render offscreen whiteboard at exact 1:1 native pixels (prevents 125% HiDPI fractional softening on Hebrew text)
 if (!process.argv.some((a) => a.startsWith('--force-device-scale-factor'))) {
   app.commandLine.appendSwitch('force-device-scale-factor', '1');
-}
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.bcmap': 'application/octet-stream',
-  '.pfb': 'application/octet-stream',
-  '.ttf': 'font/ttf',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.icc': 'application/octet-stream',
-};
-
-const DEFAULT_CONFIG = {
-  projector: {
-    host: '10.0.0.211',
-    ctrlPort: 5500,
-    rfbPort: 28797,
-    width: 1280,
-    height: 800,
-    jpegQuality: 85,
-    autoConnect: true,
-  },
-  airmouse: {
-    vidPid: 'VID_1919&PID_1919',
-    isolate: true,
-    sensitivity: 1.35,
-    volumeZoomStep: 0.15,
-    scrollStepPx: 260,
-    panStepPx: 260,
-    rightClickExplorer: 'back',
-    rightClickPdf: 'menu',
-    dpadLeftRight: 'smart',
-    swapLeftRight: false,
-    extraButtonAction: 'back',
-    fullscreenVKey: 122, // F11
-    fullscreenConsumerUsage: 0,
-  },
-  explorer: {
-    pinnedFolders: [],
-    networkShares: [],
-    showAllFiles: true,
-    tileSize: 'large',
-    theme: 'dark',
-    wordEngine: 'auto',
-    libreOfficePath: '',
-    recentFiles: [],
-    restoreSession: true,
-    inkDarkness: 35,
-  },
-  session: {
-    tabs: [],
-    activeFilePath: '',
-  },
-  ui: {
-    language: 'en',
-  },
-  updater: {
-    repo: updater.DEFAULT_REPO,
-    branch: updater.DEFAULT_BRANCH,
-    autoCheck: true,
-    lastInstalledSha: '',
-  },
-  system: {
-    preventSleep: true,
-    pinLockEnabled: true,
-    pinCode: '1234',
-  },
-};
-
-function deepMerge(target, source) {
-  const out = { ...target };
-  if (!source || typeof source !== 'object') return out;
-  for (const key of Object.keys(source)) {
-    if (
-      source[key] &&
-      typeof source[key] === 'object' &&
-      !Array.isArray(source[key]) &&
-      target[key] &&
-      typeof target[key] === 'object'
-    ) {
-      out[key] = deepMerge(target[key], source[key]);
-    } else if (source[key] !== undefined) {
-      out[key] = source[key];
-    }
-  }
-  return out;
 }
 
 let configPath = '';
@@ -168,53 +70,20 @@ let captureKeyMode = false;
 
 function loadConfig() {
   configPath = path.join(app.getPath('userData'), 'config.json');
-  try {
-    if (fs.existsSync(configPath)) {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-      config = deepMerge(DEFAULT_CONFIG, parsed);
-    }
-  } catch (err) {
-    console.warn('Failed to load config, using defaults:', err.message);
-  }
+  config = configStore.loadConfigFile(configPath);
 }
 
 function saveConfig() {
-  try {
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
-  } catch (err) {
-    console.warn('Failed to save config:', err.message);
-  }
+  configStore.saveConfigFile(configPath, config);
 }
 
 function loadAnnotations() {
   annotationsPath = path.join(app.getPath('userData'), 'annotations.json');
-  try {
-    if (fs.existsSync(annotationsPath)) {
-      const parsed = JSON.parse(fs.readFileSync(annotationsPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        annotationsMap = parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Failed to load annotations:', err.message);
-    annotationsMap = {};
-  }
+  annotationsMap = configStore.loadAnnotationsFile(annotationsPath);
 }
 
 function saveAnnotations() {
-  try {
-    const keys = Object.keys(annotationsMap);
-    if (keys.length > 200) {
-      for (const k of keys.slice(0, keys.length - 200)) {
-        delete annotationsMap[k];
-      }
-    }
-    fs.mkdirSync(path.dirname(annotationsPath), { recursive: true });
-    fs.writeFileSync(annotationsPath, JSON.stringify(annotationsMap), 'utf8');
-  } catch (err) {
-    console.warn('Failed to save annotations:', err.message);
-  }
+  configStore.saveAnnotationsFile(annotationsPath, annotationsMap);
 }
 
 function setProjectorFrozen(enable) {
@@ -332,47 +201,6 @@ function verifyAndUnlockPin(enteredPin) {
     return { ok: true };
   }
   return { ok: false };
-}
-
-function registerAppProtocol() {
-  protocol.handle('app', (request) => {
-    try {
-      const url = new URL(request.url);
-      let reqPath = decodeURIComponent(url.pathname || '/');
-      if (reqPath === '/') reqPath = '/whiteboard.html';
-
-      let baseDir = RENDERER_DIR;
-      let relPath = reqPath.replace(/^\/+/, '');
-
-      if (relPath.startsWith('vendor/pdfjs/')) {
-        baseDir = PDFJS_DIR;
-        relPath = relPath.slice('vendor/pdfjs/'.length);
-      } else if (relPath.startsWith('assets/')) {
-        baseDir = ASSETS_DIR;
-        relPath = relPath.slice('assets/'.length);
-      }
-
-      const fullPath = path.resolve(baseDir, relPath);
-      if (!fullPath.startsWith(path.resolve(baseDir))) {
-        return new Response('Forbidden', { status: 403 });
-      }
-      if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
-        return new Response('Not Found', { status: 404 });
-      }
-      const data = fs.readFileSync(fullPath);
-      const ext = path.extname(fullPath).toLowerCase();
-      return new Response(data, {
-        status: 200,
-        headers: {
-          'content-type': MIME_TYPES[ext] || 'application/octet-stream',
-          'access-control-allow-origin': '*',
-          'cache-control': 'no-cache',
-        },
-      });
-    } catch (err) {
-      return new Response(String(err.message || err), { status: 500 });
-    }
-  });
 }
 
 function sendBridgeCmd(obj) {
