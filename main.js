@@ -61,6 +61,7 @@ let lastPaintAt = 0;
 let lastPreviewAt = 0;
 let pendingPaintImage = null;
 let adaptiveQuality = null;
+let fastResetCooldownUntil = 0;
 let lastBridgeSetPosAt = 0;
 let paintEvents = 0;
 let lastDropReason = 'waiting for first paint';
@@ -252,23 +253,25 @@ function createWhiteboardWindow() {
     lastPaintAt = now;
 
     const quality = Math.max(40, Math.min(100, Number(config.projector.jpegQuality) || 85));
-    const MAX_SAFE_JPEG_BYTES = 240 * 1024;
+    const MAX_SAFE_JPEG_BYTES = 165 * 1024;
     let q = adaptiveQuality !== null ? Math.min(quality, adaptiveQuality) : quality;
     const startQ = q;
     let jpg = outImg.toJPEG(q);
     let steppedDown = false;
-    while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 65) {
-      q = Math.max(65, q - 7);
+    while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 55) {
+      q = Math.max(55, q - 6);
       jpg = outImg.toJPEG(q);
       steppedDown = true;
     }
     if (startQ < quality || steppedDown) {
       if (jpg.length > MAX_SAFE_JPEG_BYTES || steppedDown) {
         adaptiveQuality = q;
-      } else if (jpg.length < 110 * 1024) {
+      } else if (now < fastResetCooldownUntil) {
+        adaptiveQuality = q;
+      } else if (jpg.length < 90 * 1024) {
         adaptiveQuality = quality;
-      } else if (jpg.length < 170 * 1024) {
-        adaptiveQuality = Math.min(quality, q + 7);
+      } else if (jpg.length < 130 * 1024) {
+        adaptiveQuality = Math.min(quality, q + 5);
       } else {
         adaptiveQuality = q;
       }
@@ -447,13 +450,14 @@ function registerIPC() {
     }
     if (config.projector.jpegQuality !== prevQ || config.projector.width !== prevW || config.projector.height !== prevH || config.explorer.inkDarkness !== prevInk) {
       adaptiveQuality = null;
+      fastResetCooldownUntil = 0;
     }
     if (whiteboardWin && !whiteboardWin.isDestroyed() && (config.projector.width !== prevW || config.projector.height !== prevH)) {
       whiteboardWin.setContentSize(Number(config.projector.width) || 1280, Number(config.projector.height) || 800);
     }
     if (config.projector.jpegQuality !== prevQ) {
       if (streamer) {
-        streamer._log(`JPEG Quality set to ${config.projector.jpegQuality} (safe cap 240KB)`);
+        streamer._log(`JPEG Quality set to ${config.projector.jpegQuality} (safe cap 165KB)`);
         streamer.forceNextFrame();
       }
       if (triggerWhiteboardCapture) triggerWhiteboardCapture();
@@ -627,9 +631,28 @@ app.whenReady().then(() => {
       // Force fresh frame on reconnect (e.g. Ethernet -> Wi-Fi switch) so projector never stays blank
       streamer.forceNextFrame();
       if (triggerWhiteboardCapture) {
-        setTimeout(() => { if (triggerWhiteboardCapture) triggerWhiteboardCapture(); }, 250);
+        setTimeout(() => {
+          if (!triggerWhiteboardCapture) return;
+          triggerWhiteboardCapture().then(() => {
+            if (streamer && !projectorFrozen) streamer.forceNextFrame();
+          });
+        }, 350);
       }
     }
+  });
+  streamer.on('fastReset', ({ reason }) => {
+    const baseQ = adaptiveQuality !== null
+      ? adaptiveQuality
+      : Math.max(40, Math.min(100, Number(config.projector.jpegQuality) || 85));
+    const nextQ = Math.max(55, baseQ - 8);
+    if (nextQ < baseQ) {
+      adaptiveQuality = nextQ;
+    }
+    fastResetCooldownUntil = Date.now() + 20000;
+    if (streamer) {
+      streamer._log(`Stepping JPEG quality down to Q${adaptiveQuality || nextQ} after fast disconnect (${reason})`);
+    }
+    if (triggerWhiteboardCapture) triggerWhiteboardCapture();
   });
 
   createWhiteboardWindow();

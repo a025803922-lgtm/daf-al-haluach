@@ -186,6 +186,8 @@ class PwLinkStreamer extends EventEmitter {
     this.autoConnect = options.autoConnect !== false;
     this.keepaliveMs = options.keepaliveMs || 2000;
     this.dialbackTimeoutMs = options.dialbackTimeoutMs || 8000;
+    this.stallTimeoutMs = options.stallTimeoutMs || 15000;
+    this.periodicFullRefreshMs = options.periodicFullRefreshMs || 15000;
 
     this._running = false;
     this._connected = false;
@@ -197,6 +199,8 @@ class PwLinkStreamer extends EventEmitter {
     this._waitingDrain = false;
     this._pendingReqs = [];
     this._firstReqLogged = false;
+    this._firstFrameLogged = false;
+    this._lastReqAt = 0;
     this._lastReqSize = null;
     this._lastFrameSentAt = 0;
     this._lastFullJpegSentAt = 0;
@@ -357,6 +361,8 @@ class PwLinkStreamer extends EventEmitter {
     this._lastSentJpeg = null;
     this._frameDirty = Boolean(this._currentJpeg);
     this._firstReqLogged = false;
+    this._firstFrameLogged = false;
+    this._lastReqAt = 0;
     if (this._keepaliveTimer) {
       clearInterval(this._keepaliveTimer);
       this._keepaliveTimer = null;
@@ -381,7 +387,16 @@ class PwLinkStreamer extends EventEmitter {
 
   _scheduleReconnect(reason) {
     const livedMs = this._sessionStartAt ? Date.now() - this._sessionStartAt : 0;
+    const hadSentFrame = this._firstFrameLogged;
     this._teardownSession();
+    if (hadSentFrame && livedMs > 0 && livedMs < 15000 && /ECONNRESET|closed stream/i.test(reason || '')) {
+      this.emit('fastReset', {
+        reason: reason || '',
+        livedMs,
+        lastJpegBytes: this.stats.lastJpegBytes,
+        lastJpegQuality: this.stats.lastJpegQuality,
+      });
+    }
     if (!this._running) return;
     if (!this.autoConnect) {
       this._setStatus('disconnected', reason || 'Disconnected');
@@ -405,8 +420,9 @@ class PwLinkStreamer extends EventEmitter {
 
     const req = this._pendingReqs[0];
     const now = Date.now();
-    const forcePostConnect = this._postConnectFullLeft > 0 && now - this._lastFullJpegSentAt >= 350;
-    const shouldSendFull = req.incremental === 0 || this._frameDirty || forcePostConnect;
+    const forcePostConnect = this._postConnectFullLeft > 0 && now - this._lastFullJpegSentAt >= 500;
+    const forcePeriodicRefresh = this._lastFullJpegSentAt > 0 && now - this._lastFullJpegSentAt >= this.periodicFullRefreshMs;
+    const shouldSendFull = req.incremental === 0 || this._frameDirty || forcePostConnect || forcePeriodicRefresh;
 
     try {
       if (shouldSendFull) {
@@ -415,6 +431,12 @@ class PwLinkStreamer extends EventEmitter {
         }
         const pkt = buildFramePacket(this._currentJpeg, this.width, this.height);
         const ok = this._rfbSocket.write(pkt);
+        if (!this._firstFrameLogged) {
+          this._firstFrameLogged = true;
+          const kb = Math.round(this._currentJpeg.length / 1024);
+          const qTag = this.stats.lastJpegQuality ? ` (Q${this.stats.lastJpegQuality})` : '';
+          this._log(`First frame sent: ${kb} KB${qTag}`);
+        }
         this._pendingReqs.shift();
         this._lastSentJpeg = this._currentJpeg;
         this._frameDirty = false;
@@ -477,11 +499,14 @@ class PwLinkStreamer extends EventEmitter {
       this._rfbSocket = sock;
       sock.setNoDelay(true);
       sock.setKeepAlive(true, 3000);
-      this._sessionStartAt = Date.now();
-      this._lastFrameSentAt = Date.now();
+      const dialAt = Date.now();
+      this._sessionStartAt = dialAt;
+      this._lastFrameSentAt = dialAt;
+      this._lastReqAt = dialAt;
+      this._firstFrameLogged = false;
       this._lastSentJpeg = null;
       this._frameDirty = Boolean(this._currentJpeg);
-      this._postConnectFullLeft = 2;
+      this._postConnectFullLeft = 3;
       this._connected = true;
       this.stats.lastConnectedAt = new Date().toISOString();
       this.stats.lastError = null;
@@ -497,17 +522,22 @@ class PwLinkStreamer extends EventEmitter {
         recvBuf = remainder;
         if (reqs.length > 0) {
           const rxNow = Date.now();
+          this._lastReqAt = rxNow;
+          let emitFirstReq = null;
           for (const r of reqs) {
             this.stats.lastReqWidth = r.width;
             this.stats.lastReqHeight = r.height;
+            this._pendingReqs.push({ ...r, receivedAt: rxNow });
             if (!this._firstReqLogged) {
               this._firstReqLogged = true;
               this._log(`First FramebufferUpdateRequest: ${r.width}x${r.height} (inc=${r.incremental})`);
-              this.emit('firstRequest', r);
+              emitFirstReq = r;
             }
-            this._pendingReqs.push({ ...r, receivedAt: rxNow });
           }
           this.stats.reqs += reqs.length;
+          if (emitFirstReq) {
+            this.emit('firstRequest', emitFirstReq);
+          }
           this._trySendFrame();
         }
       });
@@ -515,15 +545,21 @@ class PwLinkStreamer extends EventEmitter {
       sock.on('close', () => failOnce('Projector closed stream'));
       sock.on('error', (err) => failOnce(`Stream error: ${err.message}`));
 
+      const watchdogTickMs = Math.min(1000, Math.max(50, Math.floor(this.stallTimeoutMs / 4)));
       this._keepaliveTimer = setInterval(() => {
-        if (!this._connected || !this._rfbSocket || this._rfbSocket.destroyed) return;
-        if (this._firstReqLogged && this._pendingReqs.length === 0 && !this._waitingDrain && Date.now() - this._lastFrameSentAt >= 2500) {
+        if (sid !== this._sessionId || !this._connected || !this._rfbSocket || this._rfbSocket.destroyed) return;
+        const now = Date.now();
+        if (this._lastReqAt > 0 && (!this._firstReqLogged || this._currentJpeg) && now - this._lastReqAt >= this.stallTimeoutMs) {
+          failOnce(`Projector stopped requesting frames (${Math.round((now - this._lastReqAt) / 1000)}s stall)`);
+          return;
+        }
+        if (this._firstReqLogged && this._pendingReqs.length === 0 && !this._waitingDrain && now - this._lastFrameSentAt >= 2500) {
           try {
             this._rfbSocket.write(KEEPALIVE);
-            this._lastFrameSentAt = Date.now();
+            this._lastFrameSentAt = now;
           } catch {}
         }
-      }, 1000);
+      }, watchdogTickMs);
 
       this._loopTimer = setInterval(() => {
         if (this._pendingReqs.length > 0 && !this._waitingDrain && this._currentJpeg) {
