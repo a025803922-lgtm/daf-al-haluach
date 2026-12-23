@@ -4,8 +4,12 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const { BRIDGE_EXE } = require('./paths');
 
-function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disabled }) {
+function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disabled, log }) {
   let proc = null;
+  let stopping = false;
+  let restartTimer = null;
+  let lastStartAt = 0;
+  let backoffMs = 1000;
 
   function send(obj) {
     if (proc && !proc.killed && proc.stdin.writable) {
@@ -31,10 +35,16 @@ function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disable
 
   function start() {
     if (disabled) return;
+    stopping = false;
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
     if (!fs.existsSync(BRIDGE_EXE)) {
       console.warn('AirMouseBridge.exe not found at', BRIDGE_EXE);
       return;
     }
+    lastStartAt = Date.now();
     proc = spawn(BRIDGE_EXE, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 
     let buf = '';
@@ -51,17 +61,32 @@ function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disable
       }
     });
 
-    proc.on('exit', () => {
+    proc.on('exit', (code) => {
       proc = null;
+      if (!stopping && !disabled) {
+        const livedMs = Date.now() - lastStartAt;
+        backoffMs = livedMs > 5000 ? 1000 : Math.min(backoffMs + 1000, 5000);
+        if (log) log(`AirMouse bridge exited (code=${code}) — restarting in ${backoffMs / 1000}s`);
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          if (!stopping) start();
+        }, backoffMs);
+      }
     });
   }
 
   function stop() {
+    stopping = true;
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
     if (proc) {
       send({ cmd: 'quit' });
+      const dying = proc;
       setTimeout(() => {
-        if (proc) {
-          try { proc.kill(); } catch {}
+        if (proc === dying) {
+          try { dying.kill(); } catch {}
           proc = null;
         }
       }, 300);

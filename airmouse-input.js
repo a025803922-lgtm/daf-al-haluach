@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
-function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent, pushControlEvent, getCaptureKeyMode, syncBridgeConfig }) {
+function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent, pushControlEvent, getCaptureKeyMode, syncBridgeConfig, log }) {
   let lastCursor = { x: 640, y: 400 };
   let airMouseDevices = [];
   let lastZoomAt = 0;
@@ -115,6 +115,19 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
     if (msg.type === 'devices') {
       airMouseDevices = msg.devices || [];
       pushControlEvent('control:devices', airMouseDevices);
+      return;
+    }
+    if (msg.type === 'target_status') {
+      if (log) {
+        log(msg.connected
+          ? `AirMouse USB connected (${msg.vidPid || 'target'})`
+          : `AirMouse USB disconnected (${msg.vidPid || 'target'})`);
+      }
+      pushControlEvent('control:airmouse-event', {
+        event: 'target_status',
+        connected: Boolean(msg.connected),
+        vidPid: msg.vidPid || '',
+      });
       return;
     }
     if (msg.type === 'device_detected') {

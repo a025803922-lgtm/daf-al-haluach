@@ -7,6 +7,7 @@ function setup(configOverrides = {}, opts = {}) {
   const wbEvents = [];
   const ctlEvents = [];
   const inputEvents = [];
+  const logs = [];
   const config = {
     airmouse: { swapLeftRight: false, extraButtonAction: 'back', fullscreenVKey: 122, fullscreenConsumerUsage: 0, ...configOverrides },
   };
@@ -20,9 +21,10 @@ function setup(configOverrides = {}, opts = {}) {
     pushControlEvent: (ch, p) => ctlEvents.push([ch, p]),
     getCaptureKeyMode: () => capture,
     syncBridgeConfig: () => { synced++; },
+    log: (m) => logs.push(m),
   });
   const actions = () => wbEvents.filter((e) => e[0] === 'whiteboard:airmouse-action').map((e) => e[1].type);
-  return { air, wbEvents, ctlEvents, inputEvents, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
+  return { air, wbEvents, ctlEvents, inputEvents, logs, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
 }
 
 const key = (vkey, extra = {}) => ({ type: 'key', down: true, vkey, fromAirMouse: true, ...extra });
@@ -37,6 +39,20 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
   t.air.handleBridgeMessage({ type: 'devices', devices: [{ vidPid: 'VID_1919&PID_1919' }] });
   assert.deepStrictEqual(t.air.getDevices(), [{ vidPid: 'VID_1919&PID_1919' }]);
   assert.strictEqual(t.ctlEvents[0][0], 'control:devices');
+}
+
+// target_status hot-plug events log connect/disconnect and notify control window
+{
+  const t = setup();
+  t.air.handleBridgeMessage({ type: 'target_status', connected: true, vidPid: 'VID_1919&PID_1919' });
+  t.air.handleBridgeMessage({ type: 'target_status', connected: false, vidPid: 'VID_1919&PID_1919' });
+  assert.strictEqual(t.logs.length, 2);
+  assert.ok(/connected/i.test(t.logs[0]) && t.logs[0].includes('VID_1919&PID_1919'));
+  assert.ok(/disconnected/i.test(t.logs[1]) && t.logs[1].includes('VID_1919&PID_1919'));
+  assert.strictEqual(t.ctlEvents[0][0], 'control:airmouse-event');
+  assert.strictEqual(t.ctlEvents[0][1].event, 'target_status');
+  assert.strictEqual(t.ctlEvents[0][1].connected, true);
+  assert.strictEqual(t.ctlEvents[1][1].connected, false);
 }
 
 // move updates cursor and moves the virtual mouse

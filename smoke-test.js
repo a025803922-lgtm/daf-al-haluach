@@ -29,6 +29,21 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         throw new Error('Captured JPEG is NOT baseline 4:2:0: ' + JSON.stringify(getLastJpegInfo()));
       }
 
+      // Check wider Explorer sidebar fits inside 1280x800
+      const expSbCheck = await whiteboardWin.webContents.executeJavaScript(`
+        (() => {
+          const sb = document.getElementById('explorer-sidebar');
+          const down = document.getElementById('btn-exp-scroll-down');
+          const r = sb.getBoundingClientRect();
+          const d = down.getBoundingClientRect();
+          return { width: Math.round(r.width), scrollHeight: sb.scrollHeight, clientHeight: sb.clientHeight, downBottom: Math.round(d.bottom) };
+        })();
+      `);
+      console.log('Explorer Sidebar Check:', JSON.stringify(expSbCheck));
+      if (expSbCheck.width < 145 || expSbCheck.downBottom > 800 || expSbCheck.scrollHeight > expSbCheck.clientHeight + 2) {
+        throw new Error('Explorer sidebar layout check failed: ' + JSON.stringify(expSbCheck));
+      }
+
       // Wait for Home screen cards (Get-CimInstance drives query) before real click test
       whiteboardWin.webContents.focus();
       let clickTarget = null;
@@ -366,6 +381,44 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         !frozenOn || frozenOff
       ) {
         throw new Error('v1.5 Features smoke test failed');
+      }
+
+      // Viewer sidebar fit check + On-Whiteboard Settings modal test
+      const viewerSbCheck = await whiteboardWin.webContents.executeJavaScript(`
+        (() => {
+          const sb = document.getElementById('viewer-sidebar');
+          const down = document.getElementById('btn-view-scroll-down');
+          const setBtn = document.getElementById('btn-view-settings');
+          const r = sb.getBoundingClientRect();
+          const d = down.getBoundingClientRect();
+          const s = setBtn.getBoundingClientRect();
+          return { width: Math.round(r.width), scrollHeight: sb.scrollHeight, clientHeight: sb.clientHeight, downBottom: Math.round(d.bottom), settingsVisible: s.width > 0 && s.height > 0 };
+        })();
+      `);
+      console.log('Viewer Sidebar Check:', JSON.stringify(viewerSbCheck));
+      if (viewerSbCheck.width < 145 || viewerSbCheck.downBottom > 800 || viewerSbCheck.scrollHeight > viewerSbCheck.clientHeight + 2 || !viewerSbCheck.settingsVisible) {
+        throw new Error('Viewer sidebar layout check failed: ' + JSON.stringify(viewerSbCheck));
+      }
+      const wsRes = await whiteboardWin.webContents.executeJavaScript(`
+        (async () => {
+          document.getElementById('btn-view-settings').click();
+          await new Promise(r => setTimeout(r, 150));
+          const opened = window.__wbTest.isSettingsOpen();
+          document.getElementById('ws-theme-light').click();
+          await new Promise(r => setTimeout(r, 150));
+          const lightApplied = document.body.classList.contains('theme-light');
+          document.getElementById('ws-theme-dark').click();
+          await new Promise(r => setTimeout(r, 150));
+          const darkRestored = document.body.classList.contains('theme-dark');
+          document.getElementById('wb-settings-close').click();
+          await new Promise(r => setTimeout(r, 80));
+          const closed = !window.__wbTest.isSettingsOpen();
+          return { opened, lightApplied, darkRestored, closed };
+        })();
+      `);
+      console.log('Whiteboard Settings Test:', JSON.stringify(wsRes));
+      if (!wsRes.opened || !wsRes.lightApplied || !wsRes.darkRestored || !wsRes.closed) {
+        throw new Error('Whiteboard Settings smoke test failed: ' + JSON.stringify(wsRes));
       }
 
       // PIN Lock verification + lock.html presence check (no fullscreen window opened during smoke test)

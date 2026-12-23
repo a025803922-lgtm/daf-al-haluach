@@ -1,10 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <title>דף על הלוח — Whiteboard</title>
   <link rel="stylesheet" href="whiteboard.css" />
 </head>
+
 <body class="theme-dark">
   <!-- Open Document Tabs Bar -->
   <div id="tabs-bar" class="tabs-bar hidden">
@@ -66,6 +68,9 @@
       <button id="btn-refresh" class="wb-btn">
         <span class="btn-icon">⟳</span><span class="btn-label" data-i18n="refresh">Refresh</span>
       </button>
+      <button id="btn-exp-settings" class="wb-btn wb-btn-settings">
+        <span class="btn-icon">⚙</span><span class="btn-label" data-i18n="settings">Settings</span>
+      </button>
     </div>
 
     <div class="sb-spacer"></div>
@@ -102,12 +107,15 @@
       </div>
       <div id="zoom-indicator" class="zoom-indicator">100%</div>
       <div class="sb-pair">
-        <button id="btn-fit-width" class="wb-btn wb-btn-half"><span class="btn-label-sm" data-i18n="fitW">Fit W</span></button>
-        <button id="btn-fit-page" class="wb-btn wb-btn-half"><span class="btn-label-sm" data-i18n="fitP">Fit P</span></button>
+        <button id="btn-fit-width" class="wb-btn wb-btn-half"><span class="btn-label-sm" data-i18n="fitW">Fit
+            W</span></button>
+        <button id="btn-fit-page" class="wb-btn wb-btn-half"><span class="btn-label-sm" data-i18n="fitP">Fit
+            P</span></button>
       </div>
       <div class="sb-pair">
         <button id="btn-rotate" class="wb-btn wb-btn-half" title="Rotate 90°"><span class="btn-icon">↻</span></button>
-        <button id="btn-pure-fs" class="wb-btn wb-btn-half wb-btn-accent" title="Pure Fullscreen"><span class="btn-icon">⛶</span></button>
+        <button id="btn-pure-fs" class="wb-btn wb-btn-half wb-btn-accent" title="Pure Fullscreen"><span
+            class="btn-icon">⛶</span></button>
       </div>
     </div>
 
@@ -123,27 +131,41 @@
         </button>
       </div>
       <div class="hl-color-grid" id="hl-color-grid">
-        <button type="button" class="hl-swatch active" data-hl-color="yellow" style="background:#facc15" title="Yellow"></button>
+        <button type="button" class="hl-swatch active" data-hl-color="yellow" style="background:#facc15"
+          title="Yellow"></button>
         <button type="button" class="hl-swatch" data-hl-color="green" style="background:#22c55e" title="Green"></button>
         <button type="button" class="hl-swatch" data-hl-color="blue" style="background:#3b82f6" title="Blue"></button>
-        <button type="button" class="hl-swatch" data-hl-color="pink" style="background:#f43f5e" title="Red / Pink"></button>
-        <button type="button" class="hl-swatch" data-hl-color="orange" style="background:#f97316" title="Orange"></button>
-        <button type="button" class="hl-swatch" data-hl-color="purple" style="background:#a855f7" title="Purple"></button>
+        <button type="button" class="hl-swatch" data-hl-color="pink" style="background:#f43f5e"
+          title="Red / Pink"></button>
+        <button type="button" class="hl-swatch" data-hl-color="orange" style="background:#f97316"
+          title="Orange"></button>
+        <button type="button" class="hl-swatch" data-hl-color="purple" style="background:#a855f7"
+          title="Purple"></button>
       </div>
       <div class="sb-triple">
-        <button id="btn-hl-erase" class="wb-btn wb-btn-sm wb-btn-erase" title="Tap-to-Erase"><span class="btn-icon">⌫</span></button>
-        <button id="btn-hl-undo" class="wb-btn wb-btn-sm" title="Undo Highlight"><span class="btn-icon">↶</span></button>
-        <button id="btn-hl-clear" class="wb-btn wb-btn-sm" title="Clear Highlights"><span class="btn-icon">✕</span></button>
+        <button id="btn-hl-erase" class="wb-btn wb-btn-sm wb-btn-erase" title="Tap-to-Erase"><span
+            class="btn-icon">⌫</span></button>
+        <button id="btn-hl-undo" class="wb-btn wb-btn-sm" title="Undo Highlight"><span
+            class="btn-icon">↶</span></button>
+        <button id="btn-hl-clear" class="wb-btn wb-btn-sm" title="Clear Highlights"><span
+            class="btn-icon">✕</span></button>
       </div>
     </div>
 
     <div class="sb-sep"></div>
 
     <div class="sb-triple" id="pdf-present-controls">
-      <button id="btn-spotlight" class="wb-btn wb-btn-sm wb-btn-spot" title="Spotlight Strip"><span class="btn-icon">🔦</span></button>
-      <button id="btn-laser" class="wb-btn wb-btn-sm wb-btn-laser" title="Laser Pointer"><span class="btn-icon">🔴</span></button>
-      <button id="btn-blackout" class="wb-btn wb-btn-sm" title="Blank Black Screen"><span class="btn-icon">⬛</span></button>
+      <button id="btn-spotlight" class="wb-btn wb-btn-sm wb-btn-spot" title="Spotlight Strip"><span
+          class="btn-icon">🔦</span></button>
+      <button id="btn-laser" class="wb-btn wb-btn-sm wb-btn-laser" title="Laser Pointer"><span
+          class="btn-icon">🔴</span></button>
+      <button id="btn-blackout" class="wb-btn wb-btn-sm" title="Blank Black Screen"><span
+          class="btn-icon">⬛</span></button>
     </div>
+
+    <button id="btn-view-settings" class="wb-btn wb-btn-row wb-btn-settings" title="Settings">
+      <span class="btn-icon">⚙</span><span class="btn-label" data-i18n="settings">Settings</span>
+    </button>
 
     <div class="sb-spacer"></div>
 
@@ -162,6 +184,22 @@
       <div id="quick-menu-title" class="quick-menu-title">Menu</div>
       <div id="quick-menu-grid" class="quick-menu-grid"></div>
       <button id="quick-menu-close" class="qm-btn qm-btn-close" data-i18n="closeMenu">Close Menu</button>
+    </div>
+  </div>
+
+  <!-- On-Whiteboard Settings Overlay (AirMouse-Friendly) -->
+  <div id="wb-settings-overlay" class="wb-settings-overlay hidden">
+    <div class="wb-settings-card" id="wb-settings-card">
+      <div class="wb-settings-header">
+        <div class="wb-settings-title-wrap">
+          <span class="wb-settings-icon">⚙</span>
+          <span id="wb-settings-title" class="wb-settings-title" data-i18n="wbSettingsTitle">Whiteboard Settings</span>
+          <span id="wb-settings-version" class="wb-settings-version"></span>
+        </div>
+        <button type="button" id="wb-settings-close" class="wb-settings-close-btn" data-i18n="closeSettings">Close</button>
+      </div>
+      <div id="wb-settings-tabs" class="wb-settings-tabs"></div>
+      <div id="wb-settings-body" class="wb-settings-body"></div>
     </div>
   </div>
 
@@ -193,12 +231,15 @@
   <!-- High-Visibility Virtual AirMouse Cursor -->
   <div id="whiteboard-cursor" class="whiteboard-cursor" style="transform: translate(600px, 400px);">
     <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
-      <path d="M5 3 L32 18 L19 21 L14 34 Z" fill="#ffffff" stroke="#0f172a" stroke-width="3.2" stroke-linejoin="round"/>
-      <path d="M5 3 L32 18 L19 21 L14 34 Z" fill="#ffffff" stroke="#38bdf8" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M5 3 L32 18 L19 21 L14 34 Z" fill="#ffffff" stroke="#0f172a" stroke-width="3.2"
+        stroke-linejoin="round" />
+      <path d="M5 3 L32 18 L19 21 L14 34 Z" fill="#ffffff" stroke="#38bdf8" stroke-width="1.2"
+        stroke-linejoin="round" />
     </svg>
   </div>
 
   <script src="i18n.js"></script>
   <script type="module" src="whiteboard.js"></script>
 </body>
+
 </html>

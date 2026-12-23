@@ -1,5 +1,6 @@
 import { createOverlays } from './overlays.js';
 import { PdfViewer, HIGHLIGHT_COLORS, renderPdfThumbnail } from './pdf-viewer.js';
+import { createSettingsPanel } from './settings-panel.js';
 
 const api = window.classroomAPI;
 const t = (key) => window.dafT(getLang(), key);
@@ -48,6 +49,13 @@ const els = {
   quickMenuOverlay: document.getElementById('quick-menu-overlay'),
   quickMenuTitle: document.getElementById('quick-menu-title'),
   quickMenuGrid: document.getElementById('quick-menu-grid'),
+  wbSettingsOverlay: document.getElementById('wb-settings-overlay'),
+  wbSettingsCard: document.getElementById('wb-settings-card'),
+  wbSettingsTabs: document.getElementById('wb-settings-tabs'),
+  wbSettingsBody: document.getElementById('wb-settings-body'),
+  wbSettingsTitle: document.getElementById('wb-settings-title'),
+  wbSettingsVersion: document.getElementById('wb-settings-version'),
+  wbSettingsClose: document.getElementById('wb-settings-close'),
   loadingOverlay: document.getElementById('loading-overlay'),
   loadingText: document.getElementById('loading-text'),
   toast: document.getElementById('toast'),
@@ -81,6 +89,31 @@ const overlays = createOverlays({
   getMode: () => mode,
   isFrozen: () => isFrozen,
   getPdfViewer: () => pdfViewer,
+});
+const settingsPanel = createSettingsPanel({
+  overlay: els.wbSettingsOverlay,
+  cardEl: els.wbSettingsCard,
+  tabsEl: els.wbSettingsTabs,
+  bodyEl: els.wbSettingsBody,
+  titleEl: els.wbSettingsTitle,
+  versionEl: els.wbSettingsVersion,
+  closeBtn: els.wbSettingsClose,
+  api,
+  t,
+  getConfig: () => config,
+  applyConfig: (next) => {
+    const langChanged = next?.ui?.language !== config?.ui?.language;
+    const filterChanged = next?.explorer?.showAllFiles !== config?.explorer?.showAllFiles;
+    config = next;
+    applyLanguageAndTheme();
+    if ((langChanged || filterChanged) && mode === 'explorer') {
+      if (currentPath) renderFolderEntries(lastEntries, false);
+      else goHome(false);
+    }
+  },
+  showToast: (...a) => showToast(...a),
+  toggleFreeze: () => toggleFreeze(),
+  isFrozen: () => isFrozen,
 });
 let selectedLetter = null;
 let folderEntriesRaw = [];
@@ -968,6 +1001,7 @@ function openQuickMenu() {
         { label: isFrozen ? `❄ ${t('unfreezeScreen')}` : `❄ ${t('freezeScreen')}`, action: () => toggleFreeze() },
         { label: `⬛ ${t('blackScreen')}`, action: () => overlays.setBlackout(!overlays.blackoutOn) },
         { label: `⟳ ${t('refresh')}`, action: () => refreshCurrent() },
+        { label: `⚙ ${t('settings')}`, action: () => settingsPanel.open() },
       ]
     : [
         { label: `＋ ${t('zoomIn')}`, action: () => handleAction('zoom-in') },
@@ -992,6 +1026,7 @@ function openQuickMenu() {
         { label: `← ${t('backToFiles')}`, action: () => switchMode('explorer') },
         ...(openTabs.length > 1 ? [{ label: `⇄ ${t('nextTab')}`, action: () => cycleNextTab() }] : []),
         ...(activeTabId ? [{ label: `× ${t('closeTab')}`, action: () => closeTab(activeTabId) }] : []),
+        { label: `⚙ ${t('settings')}`, action: () => settingsPanel.open() },
       ];
 
   els.quickMenuTitle.textContent = mode === 'explorer' ? t('explorerMenu') : t('viewerMenu');
@@ -1116,6 +1151,10 @@ async function handleAction(type, payload = {}) {
       goHome(true);
       break;
     case 'back':
+      if (settingsPanel.isOpen()) {
+        settingsPanel.close();
+        return;
+      }
       goBack();
       break;
     case 'dpad-left':
@@ -1151,14 +1190,22 @@ async function handleAction(type, payload = {}) {
       }
       break;
     case 'scroll-up': {
-      const el = mode === 'pdf' ? els.pdfScroll : mode === 'image' ? els.imageScroll : els.explorerView;
       const step = payload.source === 'wheel' ? Math.round(scrollStep * Math.max(1, (payload.amount || 120) / 120)) : scrollStep;
+      if (settingsPanel.isOpen()) {
+        settingsPanel.scrollBy(-step);
+        break;
+      }
+      const el = mode === 'pdf' ? els.pdfScroll : mode === 'image' ? els.imageScroll : els.explorerView;
       el.scrollBy({ top: -step, behavior: 'auto' });
       break;
     }
     case 'scroll-down': {
-      const el = mode === 'pdf' ? els.pdfScroll : mode === 'image' ? els.imageScroll : els.explorerView;
       const step = payload.source === 'wheel' ? Math.round(scrollStep * Math.max(1, (payload.amount || 120) / 120)) : scrollStep;
+      if (settingsPanel.isOpen()) {
+        settingsPanel.scrollBy(step);
+        break;
+      }
+      const el = mode === 'pdf' ? els.pdfScroll : mode === 'image' ? els.imageScroll : els.explorerView;
       el.scrollBy({ top: step, behavior: 'auto' });
       break;
     }
@@ -1223,6 +1270,10 @@ async function handleAction(type, payload = {}) {
         overlays.setBlackout(false);
         return;
       }
+      if (settingsPanel.isOpen()) {
+        settingsPanel.close();
+        return;
+      }
       if (!els.quickMenuOverlay.classList.contains('hidden')) {
         closeQuickMenu();
         return;
@@ -1249,6 +1300,7 @@ document.getElementById('btn-up').addEventListener('click', () => goUp());
 document.getElementById('btn-filter').addEventListener('click', () => toggleFilter());
 document.getElementById('btn-size').addEventListener('click', () => toggleTileSize());
 document.getElementById('btn-refresh').addEventListener('click', () => refreshCurrent());
+document.getElementById('btn-exp-settings')?.addEventListener('click', () => settingsPanel.open());
 document.getElementById('btn-pin').addEventListener('click', async () => {
   if (!currentPath) return;
   const pinned = [...(config.explorer.pinnedFolders || [])];
@@ -1286,6 +1338,7 @@ document.getElementById('btn-hl-clear')?.addEventListener('click', () => handleA
 els.btnSpotlight?.addEventListener('click', () => overlays.setSpotlight(!overlays.spotlightOn));
 els.btnLaser?.addEventListener('click', () => overlays.setLaser(!overlays.laserOn));
 els.btnBlackout?.addEventListener('click', () => overlays.setBlackout(!overlays.blackoutOn));
+document.getElementById('btn-view-settings')?.addEventListener('click', () => settingsPanel.open());
 els.blackoutOverlay?.addEventListener('click', () => overlays.setBlackout(false));
 els.pdfView?.addEventListener('mousemove', (e) => {
   if (overlays.spotlightOn) overlays.updateSpotlightPos(e.clientY);
@@ -1331,13 +1384,21 @@ api.onAirmouseAction((msg) => {
 
 api.onWhiteboardConfig((next) => {
   const langChanged = next?.ui?.language !== config?.ui?.language;
+  const filterChanged = next?.explorer?.showAllFiles !== config?.explorer?.showAllFiles;
   config = next;
   applyLanguageAndTheme();
-  if (langChanged && mode === 'explorer') {
+  if ((langChanged || filterChanged) && mode === 'explorer') {
     if (currentPath) renderFolderEntries(lastEntries, false);
     else goHome(false);
   }
+  if (settingsPanel.isOpen()) settingsPanel.render();
 });
+
+if (api.onWhiteboardProjectorStatus) {
+  api.onWhiteboardProjectorStatus((st) => {
+    settingsPanel.setProjectorStatus(st);
+  });
+}
 
 if (api.onWhiteboardFreezeState) {
   api.onWhiteboardFreezeState((frozen) => {
@@ -1359,6 +1420,9 @@ window.__wbTest = {
     config.ui = { ...(config.ui || {}), language: lang };
     applyLanguageAndTheme();
   },
+  openSettings: (tab) => settingsPanel.open(tab),
+  closeSettings: () => settingsPanel.close(),
+  isSettingsOpen: () => settingsPanel.isOpen(),
   getState: () => ({
     mode,
     currentPath,

@@ -13,6 +13,7 @@ namespace AirMouseBridge
     internal static class Native
     {
         public const int WM_INPUT = 0x00FF;
+        public const int WM_INPUT_DEVICE_CHANGE = 0x00FE;
         public const int WM_DESTROY = 0x0002;
         public const int WM_HOTKEY = 0x0312;
 
@@ -32,6 +33,7 @@ namespace AirMouseBridge
         public const uint RIM_TYPEHID = 2;
 
         public const uint RIDEV_INPUTSINK = 0x00000100;
+        public const uint RIDEV_DEVNOTIFY = 0x00002000;
 
         public const ushort RI_MOUSE_LEFT_BUTTON_DOWN = 0x0001;
         public const ushort RI_MOUSE_LEFT_BUTTON_UP = 0x0002;
@@ -174,6 +176,9 @@ namespace AirMouseBridge
         private double _sensitivity = 1.35;
         private volatile bool _isolate = false;
         private volatile bool _captureAny = false;
+        private bool _targetPresent = false;
+        private bool _targetStatusInitialized = false;
+        private System.Windows.Forms.Timer _devChangeTimer;
 
         private double _cx = 640;
         private double _cy = 400;
@@ -206,10 +211,18 @@ namespace AirMouseBridge
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            _devChangeTimer = new System.Windows.Forms.Timer();
+            _devChangeTimer.Interval = 250;
+            _devChangeTimer.Tick += (s, ev) =>
+            {
+                _devChangeTimer.Stop();
+                HandleDeviceChangeDebounced();
+            };
             RefreshDeviceList();
             RegisterInputs();
             InstallHooks();
             EmitDevices();
+            CheckTargetPresence(true);
             EmitJson("{\"type\":\"ready\"}");
 
             Thread stdinThread = new Thread(ReadStdinLoop);
@@ -219,6 +232,12 @@ namespace AirMouseBridge
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            if (_devChangeTimer != null)
+            {
+                _devChangeTimer.Stop();
+                _devChangeTimer.Dispose();
+                _devChangeTimer = null;
+            }
             UninstallHooks();
             base.OnFormClosed(e);
         }
@@ -229,17 +248,17 @@ namespace AirMouseBridge
             // Mouse
             devices[0].usUsagePage = 0x01;
             devices[0].usUsage = 0x02;
-            devices[0].dwFlags = Native.RIDEV_INPUTSINK;
+            devices[0].dwFlags = Native.RIDEV_INPUTSINK | Native.RIDEV_DEVNOTIFY;
             devices[0].hwndTarget = Handle;
             // Keyboard
             devices[1].usUsagePage = 0x01;
             devices[1].usUsage = 0x06;
-            devices[1].dwFlags = Native.RIDEV_INPUTSINK;
+            devices[1].dwFlags = Native.RIDEV_INPUTSINK | Native.RIDEV_DEVNOTIFY;
             devices[1].hwndTarget = Handle;
             // Consumer control (Media / Volume keys)
             devices[2].usUsagePage = 0x0C;
             devices[2].usUsage = 0x01;
-            devices[2].dwFlags = Native.RIDEV_INPUTSINK;
+            devices[2].dwFlags = Native.RIDEV_INPUTSINK | Native.RIDEV_DEVNOTIFY;
             devices[2].hwndTarget = Handle;
 
             Native.RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf(typeof(Native.RAWINPUTDEVICE)));
@@ -376,7 +395,44 @@ namespace AirMouseBridge
             {
                 HandleRawInput(m.LParam);
             }
+            else if (m.Msg == Native.WM_INPUT_DEVICE_CHANGE)
+            {
+                _deviceNames.Clear();
+                RefreshDeviceList();
+                if (_devChangeTimer != null)
+                {
+                    _devChangeTimer.Stop();
+                    _devChangeTimer.Start();
+                }
+            }
             base.WndProc(ref m);
+        }
+
+        private void CheckTargetPresence(bool forceEmit)
+        {
+            bool present = false;
+            foreach (string name in _deviceNames.Values)
+            {
+                if (IsTargetDevice(name))
+                {
+                    present = true;
+                    break;
+                }
+            }
+            if (forceEmit || !_targetStatusInitialized || present != _targetPresent)
+            {
+                _targetPresent = present;
+                _targetStatusInitialized = true;
+                EmitJson(string.Format(
+                    "{{\"type\":\"target_status\",\"connected\":{0},\"vidPid\":\"{1}\"}}",
+                    present ? "true" : "false", JsonEsc(_targetVidPid)));
+            }
+        }
+
+        private void HandleDeviceChangeDebounced()
+        {
+            EmitDevices();
+            CheckTargetPresence(false);
         }
 
         private void HandleRawInput(IntPtr hRawInput)
@@ -667,6 +723,7 @@ namespace AirMouseBridge
                 EmitJson(string.Format(
                     "{{\"type\":\"config_ack\",\"vidPid\":\"{0}\",\"isolate\":{1},\"sensitivity\":{2}}}",
                     JsonEsc(_targetVidPid), _isolate ? "true" : "false", _sensitivity.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                try { BeginInvoke(new Action(() => { RefreshDeviceList(); CheckTargetPresence(true); })); } catch { }
             }
         }
 

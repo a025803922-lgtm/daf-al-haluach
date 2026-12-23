@@ -104,6 +104,7 @@ const airInput = createAirMouseInput({
   pushControlEvent,
   getCaptureKeyMode: () => captureKeyMode,
   syncBridgeConfig: () => bridge.syncConfig(),
+  log: (msg) => { if (streamer) streamer._log(msg); },
 });
 
 const bridge = createAirMouseBridge({
@@ -111,6 +112,7 @@ const bridge = createAirMouseBridge({
   getCaptureKeyMode: () => captureKeyMode,
   onMessage: (msg) => airInput.handleBridgeMessage(msg),
   disabled: IS_SMOKE_TEST,
+  log: (msg) => { if (streamer) streamer._log(msg); },
 });
 
 const trayManager = createTrayManager({
