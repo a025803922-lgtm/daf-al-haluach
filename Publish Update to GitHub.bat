@@ -7,9 +7,16 @@ git add -A
 git status --short
 git commit -m "%MSG%"
 if errorlevel 1 (
-  echo No new changes to commit.
+  echo No new changes to commit - pushing any pending commits...
+)
+echo.
+git push origin main
+if errorlevel 1 (
+  echo.
+  echo Push FAILED. Check your internet connection / GitHub access and try again.
 ) else (
-  git push origin main
+  echo.
+  echo Push SUCCEEDED! Your update is now live on GitHub.
 )
 pause
 popd
