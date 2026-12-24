@@ -38,8 +38,15 @@ const els = {
   hlColorGrid: document.getElementById('hl-color-grid'),
   spotlightOverlay: document.getElementById('spotlight-overlay'),
   spotlightTop: document.getElementById('spotlight-top'),
-  spotlightBand: document.getElementById('spotlight-band'),
   spotlightBottom: document.getElementById('spotlight-bottom'),
+  spotlightLeft: document.getElementById('spotlight-left'),
+  spotlightRight: document.getElementById('spotlight-right'),
+  spotlightFrame: document.getElementById('spotlight-frame'),
+  spotlightToolbar: document.getElementById('spotlight-toolbar'),
+  btnSpotMove: document.getElementById('btn-spot-move'),
+  btnSpotLock: document.getElementById('btn-spot-lock'),
+  btnSpotFullw: document.getElementById('btn-spot-fullw'),
+  btnSpotClose: document.getElementById('btn-spot-close'),
   freezePill: document.getElementById('freeze-pill'),
   blackoutOverlay: document.getElementById('blackout-overlay'),
   laserTrail: document.getElementById('laser-trail'),
@@ -399,12 +406,14 @@ function switchMode(newMode) {
     }
   }
   renderTabsBar();
+  if (overlays.spotlightOn) requestAnimationFrame(() => overlays.renderSpotlight());
 }
 
 function setPureFullscreen(enable) {
   pureFullscreen = Boolean(enable);
   document.body.classList.toggle('pure-fullscreen', pureFullscreen);
   els.fsRestoreTab.classList.add('hidden');
+  if (overlays.spotlightOn) requestAnimationFrame(() => overlays.renderSpotlight());
   if (pureFullscreen) {
     showToast(t('pureFsToast'));
   }
@@ -1017,7 +1026,10 @@ function openQuickMenu() {
           { label: `↶ ${t('undoHighlight')}`, action: () => handleAction('undo-highlight') },
           { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
           { label: `🔦 ${overlays.spotlightOn ? t('spotlightOn') : t('spotlightOff')}`, action: () => overlays.setSpotlight(!overlays.spotlightOn) },
-          ...(overlays.spotlightOn ? [{ label: `↕ ${t('spotlightSize')}`, action: () => overlays.cycleSpotlightSize() }] : []),
+          ...(overlays.spotlightOn ? [
+            { label: overlays.spotlightLocked ? `🧲 ${t('spotFollowAction')}` : `🔒 ${t('spotLockAction')}`, action: () => overlays.setSpotlightLocked(!overlays.spotlightLocked) },
+            { label: `↕ ${t('spotlightSize')}`, action: () => overlays.cycleSpotlightSize() },
+          ] : []),
           { label: `◐ ${t('inkDarknessMenu')}: ${Number(config?.explorer?.inkDarkness ?? 35)}%`, action: () => cycleInkDarkness() },
         ] : []),
         { label: `🔴 ${overlays.laserOn ? t('laserOn') : t('laserOff')}`, action: () => overlays.setLaser(!overlays.laserOn) },
@@ -1240,6 +1252,9 @@ async function handleAction(type, payload = {}) {
     case 'toggle-spotlight':
       overlays.setSpotlight(!overlays.spotlightOn);
       break;
+    case 'toggle-spotlight-lock':
+      overlays.setSpotlightLocked(!overlays.spotlightLocked);
+      break;
     case 'cycle-spotlight-size':
       overlays.cycleSpotlightSize();
       break;
@@ -1343,6 +1358,13 @@ els.blackoutOverlay?.addEventListener('click', () => overlays.setBlackout(false)
 els.pdfView?.addEventListener('mousemove', (e) => {
   if (overlays.spotlightOn) overlays.updateSpotlightPos(e.clientY);
 });
+els.pdfView?.addEventListener('pointerdown', (e) => {
+  if (e.button === 0 && overlays.spotlightOn && !overlays.spotlightLocked && !pdfViewer.highlightTool) {
+    e.stopPropagation();
+    e.preventDefault();
+    overlays.setSpotlightLocked(true);
+  }
+}, true);
 document.getElementById('btn-exp-scroll-up').addEventListener('click', () => handleAction('scroll-up'));
 document.getElementById('btn-exp-scroll-down').addEventListener('click', () => handleAction('scroll-down'));
 document.getElementById('btn-view-scroll-up').addEventListener('click', () => handleAction('scroll-up'));
@@ -1429,6 +1451,8 @@ window.__wbTest = {
     pureFullscreen,
     lang: getLang(),
     spotlightOn: overlays.spotlightOn,
+    spotlightLocked: overlays.spotlightLocked,
+    spotlightRect: overlays.getSpotlightRect(),
     laserOn: overlays.laserOn,
     blackoutOn: overlays.blackoutOn,
     frozen: isFrozen,

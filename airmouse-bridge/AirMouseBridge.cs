@@ -374,7 +374,7 @@ namespace AirMouseBridge
                     long now = _clock.ElapsedMilliseconds;
                     long airAge = now - Interlocked.Read(ref _lastAirMouseTick);
                     long otherAge = now - Interlocked.Read(ref _lastOtherMouseTick);
-                    bool shouldSwallow = airAge < 80 && otherAge > 120;
+                    bool shouldSwallow = airAge < 150 && otherAge > 120;
 
                     if (msg == Native.WM_LBUTTONDOWN)
                     {

@@ -218,11 +218,24 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <!-- Spotlight Reading Strip Overlay -->
+  <!-- Spotlight Reading Window Overlay (Lockable & 4-Side Resizable) -->
   <div id="spotlight-overlay" class="spotlight-overlay hidden">
     <div id="spotlight-top" class="spotlight-dim"></div>
-    <div id="spotlight-band" class="spotlight-band"></div>
     <div id="spotlight-bottom" class="spotlight-dim"></div>
+    <div id="spotlight-left" class="spotlight-dim"></div>
+    <div id="spotlight-right" class="spotlight-dim"></div>
+    <div id="spotlight-frame" class="spotlight-frame">
+      <div id="spotlight-toolbar" class="spotlight-toolbar">
+        <button type="button" id="btn-spot-move" class="spot-tb-btn spot-tb-move" title="Move">✥</button>
+        <button type="button" id="btn-spot-lock" class="spot-tb-btn" title="Follow / Lock">🔒</button>
+        <button type="button" id="btn-spot-fullw" class="spot-tb-btn" title="Full Width">↔</button>
+        <button type="button" id="btn-spot-close" class="spot-tb-btn spot-tb-close" title="Close">✕</button>
+      </div>
+      <div class="spot-handle spot-handle-top" data-edge="top"></div>
+      <div class="spot-handle spot-handle-bottom" data-edge="bottom"></div>
+      <div class="spot-handle spot-handle-left" data-edge="left"></div>
+      <div class="spot-handle spot-handle-right" data-edge="right"></div>
+    </div>
   </div>
 
   <!-- Freeze Screen Indicator Pill -->

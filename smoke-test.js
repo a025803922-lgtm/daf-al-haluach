@@ -349,6 +349,12 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
           window.__wbTest.action('toggle-erase-highlight');
           window.__wbTest.action('toggle-spotlight');
           const spotOn = window.__wbTest.getState().spotlightOn;
+          const spotLockedStart = window.__wbTest.getState().spotlightLocked;
+          const spotHandles = document.querySelectorAll('.spot-handle').length;
+          window.__wbTest.action('toggle-spotlight-lock');
+          const spotLockedAfterUnlock = window.__wbTest.getState().spotlightLocked;
+          window.__wbTest.action('toggle-spotlight-lock');
+          const spotLockedAfterRelock = window.__wbTest.getState().spotlightLocked;
           window.__wbTest.action('toggle-spotlight');
           const spotOff = window.__wbTest.getState().spotlightOn;
           window.__wbTest.action('toggle-laser');
@@ -360,7 +366,7 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
           window.__wbTest.action('toggle-blackout');
           const blackOff = window.__wbTest.getState().blackoutOn;
           const hlCount = window.__wbTest.getState().highlightCount;
-          return { hlCount, spotOn, spotOff, laserOn, laserOff, blackOn, blackOff };
+          return { hlCount, spotOn, spotOff, spotLockedStart, spotHandles, spotLockedAfterUnlock, spotLockedAfterRelock, laserOn, laserOff, blackOn, blackOff };
         })();
       `);
       setProjectorFrozen(true);
@@ -376,6 +382,8 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         afterEraseCount !== 0 ||
         overlaysRes.hlCount !== 0 ||
         !overlaysRes.spotOn || overlaysRes.spotOff ||
+        !overlaysRes.spotLockedStart || overlaysRes.spotHandles !== 4 ||
+        overlaysRes.spotLockedAfterUnlock || !overlaysRes.spotLockedAfterRelock ||
         !overlaysRes.laserOn || overlaysRes.laserOff ||
         !overlaysRes.blackOn || overlaysRes.blackOff ||
         !frozenOn || frozenOff
