@@ -25,6 +25,15 @@ namespace AirMouseBridge
         public const int WM_SYSKEYDOWN = 0x0104;
         public const int WM_SYSKEYUP = 0x0105;
 
+        public const int WM_LBUTTONDOWN = 0x0201;
+        public const int WM_LBUTTONUP = 0x0202;
+        public const int WM_RBUTTONDOWN = 0x0204;
+        public const int WM_RBUTTONUP = 0x0205;
+        public const int WM_MBUTTONDOWN = 0x0207;
+        public const int WM_MBUTTONUP = 0x0208;
+        public const int WM_XBUTTONDOWN = 0x020B;
+        public const int WM_XBUTTONUP = 0x020C;
+
         public const uint RID_INPUT = 0x10000003;
         public const uint RIDI_DEVICENAME = 0x20000007;
 
@@ -168,6 +177,10 @@ namespace AirMouseBridge
     internal sealed class BridgeForm : Form
     {
         private readonly object _outLock = new object();
+        private readonly Queue<string> _outQueue = new Queue<string>();
+        private readonly AutoResetEvent _outSignal = new AutoResetEvent(false);
+        private volatile bool _outStop = false;
+        private Thread _outThread;
         private readonly Dictionary<IntPtr, string> _deviceNames = new Dictionary<IntPtr, string>();
 
         private string _targetVidPid = "VID_1919&PID_1919";
@@ -191,6 +204,11 @@ namespace AirMouseBridge
         private long _lastAirMouseKeyTick = 0;
         private long _lastOtherKeyTick = 0;
 
+        private bool _swallowedLDown = false;
+        private bool _swallowedRDown = false;
+        private bool _swallowedMDown = false;
+        private bool _swallowedXDown = false;
+
         private IntPtr _mouseHook = IntPtr.Zero;
         private IntPtr _kbdHook = IntPtr.Zero;
         private Native.LowLevelHookProc _mouseProc;
@@ -211,6 +229,11 @@ namespace AirMouseBridge
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            _outStop = false;
+            _outThread = new Thread(StdoutWriterLoop);
+            _outThread.IsBackground = true;
+            _outThread.Start();
+
             _devChangeTimer = new System.Windows.Forms.Timer();
             _devChangeTimer.Interval = 250;
             _devChangeTimer.Tick += (s, ev) =>
@@ -239,6 +262,14 @@ namespace AirMouseBridge
                 _devChangeTimer = null;
             }
             UninstallHooks();
+            _outStop = true;
+            _outSignal.Set();
+            if (_outThread != null)
+            {
+                try { _outThread.Join(500); } catch { }
+                _outThread = null;
+            }
+            try { _outSignal.Dispose(); } catch { }
             base.OnFormClosed(e);
         }
 
@@ -285,7 +316,16 @@ namespace AirMouseBridge
                 Native.UnhookWindowsHookEx(_kbdHook);
                 _kbdHook = IntPtr.Zero;
             }
+            ResetSwallowedButtons();
             ReleaseModifiers();
+        }
+
+        private void ResetSwallowedButtons()
+        {
+            _swallowedLDown = false;
+            _swallowedRDown = false;
+            _swallowedMDown = false;
+            _swallowedXDown = false;
         }
 
         private static void ReleaseModifiers()
@@ -303,14 +343,67 @@ namespace AirMouseBridge
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && _isolate)
+            if (nCode >= 0)
             {
-                long now = _clock.ElapsedMilliseconds;
-                long airAge = now - Interlocked.Read(ref _lastAirMouseTick);
-                long otherAge = now - Interlocked.Read(ref _lastOtherMouseTick);
-                if (airAge < 450 && otherAge > 250)
+                int msg = wParam.ToInt32();
+                // Always balance button UP against whether we swallowed its matching DOWN
+                // so Windows never gets stuck thinking a mouse button is held down (which locks up the taskbar).
+                if (msg == Native.WM_LBUTTONUP)
                 {
-                    return (IntPtr)1;
+                    if (_swallowedLDown) { _swallowedLDown = false; return (IntPtr)1; }
+                    return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+                if (msg == Native.WM_RBUTTONUP)
+                {
+                    if (_swallowedRDown) { _swallowedRDown = false; return (IntPtr)1; }
+                    return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+                if (msg == Native.WM_MBUTTONUP)
+                {
+                    if (_swallowedMDown) { _swallowedMDown = false; return (IntPtr)1; }
+                    return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+                if (msg == Native.WM_XBUTTONUP)
+                {
+                    if (_swallowedXDown) { _swallowedXDown = false; return (IntPtr)1; }
+                    return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+
+                if (_isolate)
+                {
+                    long now = _clock.ElapsedMilliseconds;
+                    long airAge = now - Interlocked.Read(ref _lastAirMouseTick);
+                    long otherAge = now - Interlocked.Read(ref _lastOtherMouseTick);
+                    bool shouldSwallow = airAge < 80 && otherAge > 120;
+
+                    if (msg == Native.WM_LBUTTONDOWN)
+                    {
+                        if (shouldSwallow) { _swallowedLDown = true; return (IntPtr)1; }
+                        _swallowedLDown = false;
+                        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                    }
+                    if (msg == Native.WM_RBUTTONDOWN)
+                    {
+                        if (shouldSwallow) { _swallowedRDown = true; return (IntPtr)1; }
+                        _swallowedRDown = false;
+                        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                    }
+                    if (msg == Native.WM_MBUTTONDOWN)
+                    {
+                        if (shouldSwallow) { _swallowedMDown = true; return (IntPtr)1; }
+                        _swallowedMDown = false;
+                        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                    }
+                    if (msg == Native.WM_XBUTTONDOWN)
+                    {
+                        if (shouldSwallow) { _swallowedXDown = true; return (IntPtr)1; }
+                        _swallowedXDown = false;
+                        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                    }
+                    if (shouldSwallow)
+                    {
+                        return (IntPtr)1;
+                    }
                 }
             }
             return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -458,14 +551,21 @@ namespace AirMouseBridge
                 {
                     // RAWMOUSE starts right after RAWINPUTHEADER (offset 24 on x64, 16 on x86)
                     Native.RAWMOUSE mouse = (Native.RAWMOUSE)Marshal.PtrToStructure(IntPtr.Add(buffer, dataOffset), typeof(Native.RAWMOUSE));
+                    bool hasActivity = mouse.lLastX != 0 || mouse.lLastY != 0 || mouse.usButtonFlags != 0;
                     if (isTarget)
                     {
-                        Interlocked.Exchange(ref _lastAirMouseTick, now);
-                        ProcessAirMouse(mouse, vidPid);
+                        if (hasActivity)
+                        {
+                            Interlocked.Exchange(ref _lastAirMouseTick, now);
+                            ProcessAirMouse(mouse, vidPid);
+                        }
                     }
-                    else if (!string.IsNullOrEmpty(devName))
+                    else
                     {
-                        Interlocked.Exchange(ref _lastOtherMouseTick, now);
+                        if (hasActivity)
+                        {
+                            Interlocked.Exchange(ref _lastOtherMouseTick, now);
+                        }
                         if (_captureAny && (mouse.usButtonFlags & Native.RI_MOUSE_LEFT_BUTTON_DOWN) != 0 && !string.IsNullOrEmpty(vidPid))
                         {
                             EmitJson("{\"type\":\"device_detected\",\"kind\":\"mouse\",\"vidPid\":\"" + JsonEsc(vidPid) + "\"}");
@@ -716,7 +816,11 @@ namespace AirMouseBridge
                 if (TryGetNumber(json, "height", out h) && h >= 240) _height = (int)h;
                 if (TryGetNumber(json, "sensitivity", out sens) && sens >= 0.2 && sens <= 6.0) _sensitivity = sens;
                 bool iso, cap;
-                if (TryGetBool(json, "isolate", out iso)) _isolate = iso;
+                if (TryGetBool(json, "isolate", out iso))
+                {
+                    _isolate = iso;
+                    if (!iso) ResetSwallowedButtons();
+                }
                 if (TryGetBool(json, "captureAny", out cap)) _captureAny = cap;
                 _cx = Math.Max(0, Math.Min(_width - 1, _cx));
                 _cy = Math.Max(0, Math.Min(_height - 1, _cy));
@@ -759,17 +863,49 @@ namespace AirMouseBridge
             return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
         }
 
+        private void StdoutWriterLoop()
+        {
+            while (true)
+            {
+                string next = null;
+                lock (_outLock)
+                {
+                    if (_outQueue.Count > 0)
+                    {
+                        next = _outQueue.Dequeue();
+                    }
+                    else if (_outStop)
+                    {
+                        break;
+                    }
+                }
+                if (next != null)
+                {
+                    try
+                    {
+                        Console.Out.WriteLine(next);
+                        Console.Out.Flush();
+                    }
+                    catch { }
+                }
+                else
+                {
+                    _outSignal.WaitOne(100);
+                }
+            }
+        }
+
         private void EmitJson(string json)
         {
             lock (_outLock)
             {
-                try
+                if (_outQueue.Count > 64 && json.StartsWith("{\"type\":\"move\"", StringComparison.Ordinal))
                 {
-                    Console.Out.WriteLine(json);
-                    Console.Out.Flush();
+                    return;
                 }
-                catch { }
+                _outQueue.Enqueue(json);
             }
+            try { _outSignal.Set(); } catch { }
         }
     }
 

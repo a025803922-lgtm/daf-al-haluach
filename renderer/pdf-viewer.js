@@ -3,12 +3,12 @@ import * as pdfjsLib from 'app://local/vendor/pdfjs/legacy/build/pdf.mjs';
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'app://local/vendor/pdfjs/legacy/build/pdf.worker.mjs';
 
 export const HIGHLIGHT_COLORS = {
-  yellow: { swatch: '#facc15', fill: '#fff176', boxFill: 'rgba(255, 241, 118, 0.28)', border: '#ca8a04', cursor: '#fde047', text: '#0f172a' },
-  green:  { swatch: '#22c55e', fill: '#86efac', boxFill: 'rgba(134, 239, 172, 0.28)', border: '#16a34a', cursor: '#4ade80', text: '#0f172a' },
-  blue:   { swatch: '#3b82f6', fill: '#93c5fd', boxFill: 'rgba(147, 197, 253, 0.28)', border: '#2563eb', cursor: '#60a5fa', text: '#ffffff' },
-  pink:   { swatch: '#f43f5e', fill: '#fda4af', boxFill: 'rgba(253, 164, 175, 0.28)', border: '#e11d48', cursor: '#fb7185', text: '#ffffff' },
-  orange: { swatch: '#f97316', fill: '#fdba74', boxFill: 'rgba(253, 186, 116, 0.28)', border: '#ea580c', cursor: '#fb923c', text: '#0f172a' },
-  purple: { swatch: '#a855f7', fill: '#d8b4fe', boxFill: 'rgba(216, 180, 254, 0.28)', border: '#9333ea', cursor: '#c084fc', text: '#ffffff' },
+  yellow: { swatch: '#ffe600', fill: '#ffee00', boxFill: 'rgba(255, 238, 0, 0.35)', border: '#f5b800', cursor: '#ffee00', text: '#0f172a' },
+  green:  { swatch: '#00e640', fill: '#4dff6a', boxFill: 'rgba(77, 255, 106, 0.32)', border: '#00c832', cursor: '#4dff6a', text: '#0f172a' },
+  blue:   { swatch: '#00a8ff', fill: '#4dd2ff', boxFill: 'rgba(77, 210, 255, 0.32)', border: '#0088ff', cursor: '#4dd2ff', text: '#0f172a' },
+  pink:   { swatch: '#ff2e7e', fill: '#ff5ca8', boxFill: 'rgba(255, 92, 168, 0.32)', border: '#ff1470', cursor: '#ff5ca8', text: '#ffffff' },
+  orange: { swatch: '#ff7b00', fill: '#ff9e2c', boxFill: 'rgba(255, 158, 44, 0.32)', border: '#ff6600', cursor: '#ff9e2c', text: '#0f172a' },
+  purple: { swatch: '#b84dff', fill: '#c978ff', boxFill: 'rgba(201, 120, 255, 0.32)', border: '#9d2bff', cursor: '#c978ff', text: '#ffffff' },
 };
 
 export async function renderPdfThumbnail(arrayBuffer, maxW = 140) {
@@ -100,6 +100,7 @@ export class PdfViewer {
 
   _setupHighlightDrag() {
     let active = null;
+    let previewRaf = 0;
 
     this.scrollEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !this.highlightMode || !this.pdfDoc) return;
@@ -126,7 +127,7 @@ export class PdfViewer {
         preview.style.borderRadius = '6px';
       } else {
         preview.style.background = col.fill;
-        preview.style.opacity = '0.5';
+        preview.style.opacity = '0.55';
         preview.style.border = `2px dashed ${col.border}`;
         preview.style.borderRadius = '3px';
       }
@@ -142,30 +143,41 @@ export class PdfViewer {
     window.addEventListener('pointermove', (e) => {
       if (!active) return;
       e.preventDefault();
-      const { slotRect, startX, startY, preview } = active;
+      const { slotRect } = active;
       const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-      const curX = clamp(e.clientX - slotRect.left, 0, slotRect.width);
-      const curY = clamp(e.clientY - slotRect.top, 0, slotRect.height);
-      active.curX = curX;
-      active.curY = curY;
-      preview.style.left = `${Math.min(startX, curX)}px`;
-      preview.style.top = `${Math.min(startY, curY)}px`;
-      preview.style.width = `${Math.abs(curX - startX)}px`;
-      preview.style.height = `${Math.abs(curY - startY)}px`;
+      active.curX = clamp(e.clientX - slotRect.left, 0, slotRect.width);
+      active.curY = clamp(e.clientY - slotRect.top, 0, slotRect.height);
+      if (previewRaf) return;
+      previewRaf = requestAnimationFrame(() => {
+        previewRaf = 0;
+        if (!active) return;
+        const { startX, startY, curX, curY, preview } = active;
+        preview.style.left = `${Math.min(startX, curX)}px`;
+        preview.style.top = `${Math.min(startY, curY)}px`;
+        preview.style.width = `${Math.abs(curX - startX)}px`;
+        preview.style.height = `${Math.abs(curY - startY)}px`;
+      });
     });
 
     window.addEventListener('pointerup', () => {
       if (!active) return;
+      if (previewRaf) {
+        cancelAnimationFrame(previewRaf);
+        previewRaf = 0;
+      }
       const { pageNum, startX, startY, curX, curY, preview } = active;
       active = null;
-      preview.remove();
 
       const vx1 = Math.min(startX, curX);
       const vx2 = Math.max(startX, curX);
       const vy1 = Math.min(startY, curY);
       const vy2 = Math.max(startY, curY);
       if (Math.max(vx2 - vx1, vy2 - vy1) >= 8) {
-        this._commitHighlight(pageNum, vx1, vy1, vx2, vy2);
+        this._commitHighlight(pageNum, vx1, vy1, vx2, vy2).finally(() => {
+          preview.remove();
+        });
+      } else {
+        preview.remove();
       }
     });
   }

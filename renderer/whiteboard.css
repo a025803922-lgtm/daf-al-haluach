@@ -297,6 +297,13 @@ body.theme-light .hl-swatch.active {
   line-height: 1;
 }
 
+.btn-svg-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
+  flex-shrink: 0;
+}
+
 .btn-label {
   font-size: 16px;
   font-weight: 800;
@@ -764,7 +771,7 @@ body.theme-light .viewer-view {
 
 .pdf-hl-rect {
   position: absolute;
-  background: #fff176;
+  background: #ffee00;
   border-radius: 3px;
   pointer-events: none;
 }
@@ -837,43 +844,51 @@ body.theme-light .viewer-view {
 }
 
 .quick-menu-card {
-  width: 700px;
-  max-width: 92vw;
+  width: 470px;
+  max-width: 86vw;
   background: var(--bg-elev);
-  border: 3px solid var(--accent);
-  border-radius: 24px;
-  padding: 26px;
+  border: 2px solid var(--accent);
+  border-radius: 16px;
+  padding: 14px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
 }
 
 .quick-menu-title {
-  font-size: 26px;
+  font-size: 18px;
   font-weight: 800;
   text-align: center;
-  margin-bottom: 20px;
+  margin-bottom: 10px;
   color: var(--text);
 }
 
 .quick-menu-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
-  margin-bottom: 18px;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 .qm-btn {
-  min-height: 76px;
-  border-radius: 16px;
-  border: 2px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 19px;
-  font-weight: 700;
+  min-height: 46px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  border: 2px solid #475569;
+  background: #172338;
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 800;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px;
+  cursor: none;
+}
+
+body.theme-light .qm-btn {
+  background: #ffffff;
+  border-color: #94a3b8;
+  color: #0f172a;
 }
 
 .qm-btn:hover {
@@ -884,21 +899,22 @@ body.theme-light .viewer-view {
 
 .qm-btn-close {
   width: 100%;
-  min-height: 58px;
+  min-height: 40px;
+  font-size: 15px;
   background: #334155;
-  color: #fff;
+  color: #ffffff;
 }
 
 .qm-color-row {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: 7px;
+  margin-bottom: 10px;
 }
 
 .qm-color-row .hl-swatch {
-  height: 46px;
-  border-radius: 12px;
+  height: 30px;
+  border-radius: 8px;
 }
 
 /* On-Whiteboard Settings Overlay (AirMouse-Friendly) */

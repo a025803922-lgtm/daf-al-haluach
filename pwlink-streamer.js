@@ -205,7 +205,7 @@ class PwLinkStreamer extends EventEmitter {
     this._lastFrameSentAt = 0;
     this._lastFullJpegSentAt = 0;
     this._postConnectFullLeft = 0;
-    this.minFullIntervalMs = options.minFullIntervalMs || 75;
+    this.minFullIntervalMs = options.minFullIntervalMs || 95;
     this.idleUpdateMs = options.idleUpdateMs || 1200;
     this._frameTimes = [];
     this._logs = [];
@@ -426,7 +426,10 @@ class PwLinkStreamer extends EventEmitter {
 
     try {
       if (shouldSendFull) {
-        if (now - this._lastFullJpegSentAt < this.minFullIntervalMs) {
+        const effectiveMinInterval = this._currentJpeg.length > 120 * 1024
+          ? Math.max(this.minFullIntervalMs, 115)
+          : this.minFullIntervalMs;
+        if (now - this._lastFullJpegSentAt < effectiveMinInterval) {
           return; // Pace hardware JPEG decoder cleanly (timer retries in 15ms)
         }
         const pkt = buildFramePacket(this._currentJpeg, this.width, this.height);

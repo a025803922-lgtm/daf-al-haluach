@@ -62,6 +62,7 @@ let lastPreviewAt = 0;
 let pendingPaintImage = null;
 let adaptiveQuality = null;
 let fastResetCooldownUntil = 0;
+let qualityHoldUntil = 0;
 let lastBridgeSetPosAt = 0;
 let paintEvents = 0;
 let lastDropReason = 'waiting for first paint';
@@ -268,7 +269,8 @@ function createWhiteboardWindow() {
     if (startQ < quality || steppedDown) {
       if (jpg.length > MAX_SAFE_JPEG_BYTES || steppedDown) {
         adaptiveQuality = q;
-      } else if (now < fastResetCooldownUntil) {
+        if (steppedDown) qualityHoldUntil = now + 3000;
+      } else if (now < Math.max(fastResetCooldownUntil, qualityHoldUntil)) {
         adaptiveQuality = q;
       } else if (jpg.length < 90 * 1024) {
         adaptiveQuality = quality;
@@ -453,6 +455,7 @@ function registerIPC() {
     if (config.projector.jpegQuality !== prevQ || config.projector.width !== prevW || config.projector.height !== prevH || config.explorer.inkDarkness !== prevInk) {
       adaptiveQuality = null;
       fastResetCooldownUntil = 0;
+      qualityHoldUntil = 0;
     }
     if (whiteboardWin && !whiteboardWin.isDestroyed() && (config.projector.width !== prevW || config.projector.height !== prevH)) {
       whiteboardWin.setContentSize(Number(config.projector.width) || 1280, Number(config.projector.height) || 800);
