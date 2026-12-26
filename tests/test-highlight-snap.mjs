@@ -7,6 +7,8 @@ import {
   estimateInkLineHeightFromPixels,
   findLetterBoxAtPixel,
   computeNikkudAnchor,
+  computeShapeRect,
+  snapScannedShapeBoundsFromPixels,
 } from '../renderer/highlight-snap.js';
 
 // 1. Multi-word LTR item splitting
@@ -210,6 +212,115 @@ import {
   assert.strictEqual(b1.bodyBot, 27, 'bottom vowel click in gap must stay anchored to Line 1, NOT jump to Line 2');
   const kamatz = computeNikkudAnchor('kamatz', b1, 8);
   assert.ok(kamatz.cy > 27 && kamatz.cy < 34, `kamatz should sit cleanly in the gap below Line 1 (got ${kamatz.cy})`);
+}
+
+// 9. Hebrew Lamed (tall thin ascender + tapered dipping bottom) keeps full line bodyH & clear spacing
+{
+  const w = 144;
+  const h = 72;
+  const px = new Uint8ClampedArray(w * h * 4);
+  px.fill(255);
+  const fill = (x1, x2, y1, y2) => {
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        const idx = (y * w + x) * 4;
+        px[idx] = 0; px[idx + 1] = 0; px[idx + 2] = 0;
+      }
+    }
+  };
+  // Neighboring regular letters on the same line: body y=24..43 (20px tall)
+  fill(10, 26, 24, 43);
+  fill(32, 48, 24, 43);
+  fill(96, 112, 24, 43);
+  fill(118, 134, 24, 43);
+  // Lamed in center: thin tall ascender (y=12..23), body (y=24..43), thin dipping bottom tail (y=44..47)
+  fill(64, 67, 12, 23);
+  fill(62, 82, 24, 43);
+  fill(67, 72, 44, 47);
+
+  const lamed = findLetterBoxAtPixel({ pixels: px, width: w, height: h, clickX: 72, clickY: 34, scaleX: 1, scaleY: 1, preferLine: 'above' });
+  assert.ok(lamed, 'should detect Lamed box');
+  assert.ok(lamed.bodyH >= 20, `Lamed bodyH must match neighboring letters (>=20), got ${lamed.bodyH}`);
+  assert.ok(lamed.charB >= 47, `Lamed charB should include dipping tail (got ${lamed.charB})`);
+
+  const kamatz = computeNikkudAnchor('kamatz', lamed, 10);
+  assert.ok(kamatz.cy > lamed.charB, `kamatz under Lamed must sit cleanly below charB=${lamed.charB} (got ${kamatz.cy})`);
+}
+
+// 10. Square border marker (box) applies equal uniform padding on all 4 sides
+{
+  const bounds = { l: 100, t: 120, r: 260, b: 190 };
+  const box = computeShapeRect(bounds, 'box', 1000, 1000, 25);
+  const padL = bounds.l - box.l;
+  const padR = box.r - bounds.r;
+  const padT = bounds.t - box.t;
+  const padB = box.b - bounds.b;
+  assert.strictEqual(padL, padR, `left/right padding must match (${padL} vs ${padR})`);
+  assert.strictEqual(padT, padB, `top/bottom padding must match (${padT} vs ${padB})`);
+  assert.strictEqual(padL, padT, `horizontal/vertical padding must match (${padL} vs ${padT})`);
+  assert.ok(padL >= 6 && padL <= 14, `expected reasonable padding 6..14, got ${padL}`);
+}
+
+// 11. Oval border encloses all 4 corners of text rect strictly inside the ellipse
+{
+  const bounds = { l: 100, t: 120, r: 300, b: 180 };
+  const oval = computeShapeRect(bounds, 'oval', 1000, 1000, 22);
+  const cx = (oval.l + oval.r) / 2;
+  const cy = (oval.t + oval.b) / 2;
+  const rx = (oval.r - oval.l) / 2;
+  const ry = (oval.b - oval.t) / 2;
+  const corners = [
+    [bounds.l, bounds.t],
+    [bounds.r, bounds.t],
+    [bounds.l, bounds.b],
+    [bounds.r, bounds.b],
+  ];
+  for (const [x, y] of corners) {
+    const val = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
+    assert.ok(val < 1.0, `corner (${x},${y}) must lie strictly inside oval (val=${val.toFixed(3)})`);
+  }
+}
+
+// 12. Scanned shape bounds snapping ignores asymmetric sloppy drag margin
+{
+  const width = 220;
+  const height = 100;
+  const px = new Uint8ClampedArray(width * height * 4);
+  px.fill(255);
+  const fill = (x1, x2, y1, y2) => {
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        const idx = (y * width + x) * 4;
+        px[idx] = 0; px[idx + 1] = 0; px[idx + 2] = 0;
+      }
+    }
+  };
+  // Two scanned lines strictly inside x=60..150, y=25..70
+  fill(60, 150, 25, 42);
+  fill(60, 150, 53, 70);
+
+  // Sloppy asymmetric drag: huge extra room on left (10) & bottom (92), tight on top (22) & right (155)
+  const snapped = snapScannedShapeBoundsFromPixels({
+    pixels: px,
+    width,
+    height,
+    dragX1: 10,
+    dragY1: 22,
+    dragX2: 155,
+    dragY2: 92,
+    scaleX: 1,
+    scaleY: 1,
+  });
+  assert.ok(snapped, 'should detect scanned shape bounds');
+  assert.strictEqual(snapped.l, 60);
+  assert.strictEqual(snapped.r, 150);
+  assert.strictEqual(snapped.t, 25);
+  assert.strictEqual(snapped.b, 70);
+
+  const box = computeShapeRect(snapped, 'box', width, height, snapped.avgLineH);
+  assert.strictEqual(snapped.l - box.l, box.r - snapped.r, 'uniform left/right distance from scanned ink');
+  assert.strictEqual(snapped.t - box.t, box.b - snapped.b, 'uniform top/bottom distance from scanned ink');
+  assert.strictEqual(snapped.l - box.l, snapped.t - box.t, 'uniform distance on all 4 sides from scanned ink');
 }
 
 console.log('HIGHLIGHT SNAP TESTS PASSED!');

@@ -3,6 +3,8 @@ import {
   splitAndMergeWordBoxes,
   selectWholeWordRects,
   snapScannedSelectionFromPixels,
+  snapScannedShapeBoundsFromPixels,
+  computeShapeRect,
   findLetterBoxAtPixel,
   computeNikkudAnchor,
 } from './highlight-snap.js';
@@ -123,7 +125,7 @@ export class PdfViewer {
     this.rendered = new Set();
     this.filePath = null;
     this.highlightMode = false;
-    this.highlightTool = null; // null | 'text' | 'box' | 'erase' | 'nikkud'
+    this.highlightTool = null; // null | 'text' | 'box' | 'oval' | 'erase' | 'nikkud'
     this.highlightColor = 'yellow';
     this.nikkudMark = 'kamatz';
     this.nikkudColor = 'black';
@@ -189,10 +191,10 @@ export class PdfViewer {
       const preview = document.createElement('div');
       preview.className = 'pdf-hl-preview';
       const col = HIGHLIGHT_COLORS[this.highlightColor] || HIGHLIGHT_COLORS.yellow;
-      if (this.highlightTool === 'box') {
+      if (this.highlightTool === 'box' || this.highlightTool === 'oval') {
         preview.style.background = 'transparent';
         preview.style.border = `3.5px solid ${col.border}`;
-        preview.style.borderRadius = '6px';
+        preview.style.borderRadius = this.highlightTool === 'oval' ? '50%' : '6px';
       } else {
         preview.style.background = col.fill;
         preview.style.opacity = '0.55';
@@ -358,6 +360,55 @@ export class PdfViewer {
     }
   }
 
+  _snapScannedShapeBounds(pageNum, vp, vx1, vy1, vx2, vy2) {
+    try {
+      const slot = this.slots[pageNum - 1];
+      const canvas = slot && slot.querySelector('canvas');
+      if (!canvas || canvas.width <= 0 || canvas.height <= 0) return null;
+      const scaleX = canvas.width / Math.max(1, vp.width);
+      const scaleY = canvas.height / Math.max(1, vp.height);
+      const padX = Math.min(Math.round(320 * scaleX), Math.round(Math.max(55, (vy2 - vy1) * 2.5) * scaleX));
+      const padY = Math.round(18 * scaleY);
+
+      const cx1 = vx1 * scaleX;
+      const cy1 = vy1 * scaleY;
+      const cx2 = vx2 * scaleX;
+      const cy2 = vy2 * scaleY;
+
+      const cropX = Math.max(0, Math.floor(cx1 - padX));
+      const cropY = Math.max(0, Math.floor(cy1 - padY));
+      const cropR = Math.min(canvas.width, Math.ceil(cx2 + padX));
+      const cropB = Math.min(canvas.height, Math.ceil(cy2 + padY));
+      const cropW = cropR - cropX;
+      const cropH = cropB - cropY;
+      if (cropW <= 0 || cropH <= 0) return null;
+
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const imgData = ctx.getImageData(cropX, cropY, cropW, cropH);
+      const raw = snapScannedShapeBoundsFromPixels({
+        pixels: imgData.data,
+        width: cropW,
+        height: cropH,
+        dragX1: cx1 - cropX,
+        dragY1: cy1 - cropY,
+        dragX2: cx2 - cropX,
+        dragY2: cy2 - cropY,
+        scaleX,
+        scaleY,
+      });
+      if (!raw) return null;
+      return {
+        l: (cropX + raw.l) / scaleX,
+        t: (cropY + raw.t) / scaleY,
+        r: (cropX + raw.r) / scaleX,
+        b: (cropY + raw.b) / scaleY,
+        avgLineH: raw.avgLineH / scaleY,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async _commitHighlight(pageNum, vx1, vy1, vx2, vy2) {
     if (!this.pdfDoc) return;
     let vp = this.pageViewports.get(pageNum);
@@ -367,26 +418,63 @@ export class PdfViewer {
       this.pageViewports.set(pageNum, vp);
     }
 
-    const kind = this.highlightTool === 'box' ? 'box' : 'text';
+    const kind = (this.highlightTool === 'box' || this.highlightTool === 'oval') ? this.highlightTool : 'text';
     const color = HIGHLIGHT_COLORS[this.highlightColor] ? this.highlightColor : 'yellow';
 
     let finalViewRects = [];
-    if (kind === 'box') {
-      let l = vx1;
-      let r = vx2;
-      let t = vy1;
-      let b = vy2;
-      if (r - l < 14) {
-        const midX = (l + r) / 2;
-        l = Math.max(0, midX - 7);
-        r = Math.min(vp.width, midX + 7);
+    if (kind === 'box' || kind === 'oval') {
+      const boxes = await this._getPageTextBoxes(pageNum);
+      if (boxes.length > 0) {
+        const wordViewRects = boxes.map((b) => {
+          const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
+          return {
+            l: Math.min(vr[0], vr[2]),
+            t: Math.min(vr[1], vr[3]),
+            r: Math.max(vr[0], vr[2]),
+            b: Math.max(vr[1], vr[3]),
+          };
+        });
+        const matched = selectWholeWordRects(wordViewRects, vx1, vy1, vx2, vy2);
+        if (matched.length > 0) {
+          let uL = Infinity;
+          let uT = Infinity;
+          let uR = -Infinity;
+          let uB = -Infinity;
+          let sumH = 0;
+          for (const mr of matched) {
+            uL = Math.min(uL, mr.l);
+            uT = Math.min(uT, mr.t);
+            uR = Math.max(uR, mr.r);
+            uB = Math.max(uB, mr.b);
+            sumH += mr.b - mr.t;
+          }
+          const avgLineH = sumH / matched.length;
+          finalViewRects = [computeShapeRect({ l: uL, t: uT, r: uR, b: uB }, kind, vp.width, vp.height, avgLineH)];
+        }
       }
-      if (b - t < 14) {
-        const midY = (t + b) / 2;
-        t = Math.max(0, midY - 7);
-        b = Math.min(vp.height, midY + 7);
+      if (finalViewRects.length === 0) {
+        const scanned = this._snapScannedShapeBounds(pageNum, vp, vx1, vy1, vx2, vy2);
+        if (scanned) {
+          finalViewRects = [computeShapeRect(scanned, kind, vp.width, vp.height, scanned.avgLineH)];
+        }
       }
-      finalViewRects = [{ l, t, r, b }];
+      if (finalViewRects.length === 0) {
+        let l = vx1;
+        let r = vx2;
+        let t = vy1;
+        let b = vy2;
+        if (r - l < 14) {
+          const midX = (l + r) / 2;
+          l = Math.max(0, midX - 7);
+          r = Math.min(vp.width, midX + 7);
+        }
+        if (b - t < 14) {
+          const midY = (t + b) / 2;
+          t = Math.max(0, midY - 7);
+          b = Math.min(vp.height, midY + 7);
+        }
+        finalViewRects = [{ l, t, r, b }];
+      }
     } else {
       const boxes = await this._getPageTextBoxes(pageNum);
       if (boxes.length > 0) {
@@ -451,9 +539,9 @@ export class PdfViewer {
       if (canvas && canvas.width > 0 && canvas.height > 0) {
         const scaleX = canvas.width / Math.max(1, vp.width);
         const scaleY = canvas.height / Math.max(1, vp.height);
-        const cropX = Math.max(0, Math.floor((vx - 36) * scaleX));
+        const cropX = Math.max(0, Math.floor((vx - 72) * scaleX));
         const cropY = Math.max(0, Math.floor((vy - 34) * scaleY));
-        const cropR = Math.min(canvas.width, Math.ceil((vx + 36) * scaleX));
+        const cropR = Math.min(canvas.width, Math.ceil((vx + 72) * scaleX));
         const cropB = Math.min(canvas.height, Math.ceil((vy + 34) * scaleY));
         const cropW = cropR - cropX;
         const cropH = cropB - cropY;
@@ -562,7 +650,7 @@ export class PdfViewer {
     for (let i = this.highlights.length - 1; i >= 0; i--) {
       const h = this.highlights[i];
       if (h.page !== pageNum) continue;
-      const pad = h.kind === 'nikkud' ? 14 : h.kind === 'box' ? 10 : 4;
+      const pad = h.kind === 'nikkud' ? 14 : (h.kind === 'box' || h.kind === 'oval') ? 10 : 4;
       const hit = h.rects.some((r) => {
         const vr = vp.convertToViewportRectangle(r);
         const l = Math.min(vr[0], vr[2]);
@@ -642,6 +730,7 @@ export class PdfViewer {
       }
       const col = HIGHLIGHT_COLORS[h.color] || HIGHLIGHT_COLORS.yellow;
       const isBox = h.kind === 'box';
+      const isOval = h.kind === 'oval';
       for (const r of h.rects) {
         const vr = vp.convertToViewportRectangle(r);
         const l = Math.min(vr[0], vr[2]);
@@ -649,8 +738,8 @@ export class PdfViewer {
         const w = Math.max(4, Math.abs(vr[2] - vr[0]));
         const hh = Math.max(6, Math.abs(vr[3] - vr[1]));
         const el = document.createElement('div');
-        el.className = isBox ? 'pdf-hl-rect pdf-hl-box' : 'pdf-hl-rect';
-        if (isBox) {
+        el.className = isOval ? 'pdf-hl-rect pdf-hl-box pdf-hl-oval' : isBox ? 'pdf-hl-rect pdf-hl-box' : 'pdf-hl-rect';
+        if (isBox || isOval) {
           el.style.background = 'transparent';
           el.style.borderColor = col.border;
         } else {
@@ -666,7 +755,7 @@ export class PdfViewer {
   }
 
   setHighlightTool(tool) {
-    this.highlightTool = ['text', 'box', 'erase', 'nikkud'].includes(tool) ? tool : null;
+    this.highlightTool = ['text', 'box', 'oval', 'erase', 'nikkud'].includes(tool) ? tool : null;
     this.highlightMode = Boolean(this.highlightTool);
     this.scrollEl.classList.toggle('highlight-mode', this.highlightMode);
     this.scrollEl.classList.toggle('erase-mode', this.highlightTool === 'erase');

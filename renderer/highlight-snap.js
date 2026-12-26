@@ -522,22 +522,54 @@ export function findLetterBoxAtPixel({
       chosen = pickNearest(bands);
     }
   }
+  const bandPeakWide = (band) => {
+    let peak = 0;
+    for (let y = band[0]; y <= band[1]; y++) {
+      let c = 0;
+      for (let x = 0; x < width; x++) {
+        if (isInk(x, y)) c++;
+      }
+      if (c > peak) peak = c;
+    }
+    return peak;
+  };
+
+  if (chosen && chosen[1] - chosen[0] + 1 < Math.round(10 * scaleY)) {
+    const idx = bands.indexOf(chosen);
+    if (idx >= 0 && idx + 1 < bands.length) {
+      const next = bands[idx + 1];
+      if (next[0] - chosen[1] <= Math.round(6 * scaleY)) {
+        const curPeak = bandPeakWide(chosen);
+        const nextPeak = bandPeakWide(next);
+        if (nextPeak >= curPeak * 2.5) {
+          chosen = next;
+        }
+      }
+    }
+  }
   if (!chosen) return null;
 
   const [lineTop, lineBot] = chosen;
-  // Compute line's typographic body top/baseline (ignoring sparse ascenders/descenders)
-  let peakRow = 0;
+  // Compute line's typographic body top/baseline across the FULL crop width
+  // so tapered tall letters like Lamed keep their true line height & baseline
+  const wideRowCounts = new Uint16Array(height);
+  let peakWide = 0;
   for (let y = lineTop; y <= lineBot; y++) {
-    if (rowCounts[y] > peakRow) peakRow = rowCounts[y];
+    let c = 0;
+    for (let x = 0; x < width; x++) {
+      if (isInk(x, y)) c++;
+    }
+    wideRowCounts[y] = c;
+    if (c > peakWide) peakWide = c;
   }
   let bodyTop = lineTop;
   let bodyBot = lineBot;
-  if (peakRow >= 4) {
-    const thresh = Math.max(2, peakRow * 0.25);
+  if (peakWide >= 4) {
+    const thresh = Math.max(2, peakWide * 0.16);
     let firstBody = -1;
     let lastBody = -1;
     for (let y = lineTop; y <= lineBot; y++) {
-      if (rowCounts[y] >= thresh) {
+      if (wideRowCounts[y] >= thresh) {
         if (firstBody === -1) firstBody = y;
         lastBody = y;
       }
@@ -622,5 +654,109 @@ export function computeNikkudAnchor(markId, letterBox, stampPx) {
     return { cx: letterBox.charL + charW * 0.14, cy: topY - stampPx * 0.44 };
   }
   // Bottom vowels: kamatz, patach, tzere, segol, chirik, kubutz, shva
-  return { cx: midX, cy: letterBox.bodyBot + stampPx * 0.56 };
+  // Anchor below actual letter bottom when it dips slightly below bodyBot (e.g. Lamed),
+  // capped at 0.35 * bodyH so long final descenders never drop onto the next line.
+  const effectiveBot = Math.max(
+    letterBox.bodyBot,
+    Math.min(letterBox.charB, letterBox.bodyBot + letterBox.bodyH * 0.35)
+  );
+  return { cx: midX, cy: effectiveBot + stampPx * 0.56 };
+}
+
+/**
+ * Compute uniform-padding box or aspect-aware enclosing oval around text bounds.
+ */
+export function computeShapeRect(bounds, shape, vpWidth, vpHeight, avgLineH = 22) {
+  const pad = Math.max(6, Math.min(14, Math.round((avgLineH || 22) * 0.26)));
+  if (shape === 'oval') {
+    const w = Math.max(10, bounds.r - bounds.l);
+    const h = Math.max(10, bounds.b - bounds.t);
+    const cx = (bounds.l + bounds.r) / 2;
+    const cy = (bounds.t + bounds.b) / 2;
+    const aspect = w / h;
+    const kx = aspect >= 1
+      ? Math.max(1.18, 1.40 - Math.min(aspect - 1, 4) * 0.055)
+      : Math.min(1.75, 1.40 + (1 / aspect - 1) * 0.12);
+    const ky = 1 / Math.sqrt(Math.max(0.20, 0.95 - 1 / (kx * kx)));
+    const rx = (w / 2) * kx + pad;
+    const ry = (h / 2) * ky + pad;
+    return {
+      l: Math.max(0, cx - rx),
+      t: Math.max(0, cy - ry),
+      r: Math.min(vpWidth, cx + rx),
+      b: Math.min(vpHeight, cy + ry),
+    };
+  }
+  return {
+    l: Math.max(0, bounds.l - pad),
+    t: Math.max(0, bounds.t - pad),
+    r: Math.min(vpWidth, bounds.r + pad),
+    b: Math.min(vpHeight, bounds.b + pad),
+  };
+}
+
+/**
+ * Snap a shape outline drag (box/oval) to tight ink bounds on a scanned PDF crop.
+ * Returned { l, t, r, b, avgLineH } are in crop-local pixel space.
+ */
+export function snapScannedShapeBoundsFromPixels({
+  pixels,
+  width,
+  height,
+  dragX1,
+  dragY1,
+  dragX2,
+  dragY2,
+  scaleX = 1,
+  scaleY = 1,
+}) {
+  const bands = snapScannedSelectionFromPixels({
+    pixels,
+    width,
+    height,
+    dragX1,
+    dragY1,
+    dragX2,
+    dragY2,
+    scaleX,
+    scaleY,
+  });
+  if (!bands.length) return null;
+
+  let uL = Infinity;
+  let uT = Infinity;
+  let uR = -Infinity;
+  let uB = -Infinity;
+  let sumH = 0;
+  for (const band of bands) {
+    uL = Math.min(uL, band.l);
+    uT = Math.min(uT, band.t);
+    uR = Math.max(uR, band.r);
+    uB = Math.max(uB, band.b);
+    sumH += band.b - band.t;
+  }
+  const avgLineH = sumH / bands.length;
+
+  const x1 = Math.max(0, Math.floor(uL));
+  const y1 = Math.max(0, Math.floor(uT));
+  const x2 = Math.min(width - 1, Math.ceil(uR));
+  const y2 = Math.min(height - 1, Math.ceil(uB));
+
+  let minL = width;
+  let minT = height;
+  let maxR = -1;
+  let maxB = -1;
+  for (let y = y1; y <= y2; y++) {
+    for (let x = x1; x <= x2; x++) {
+      const idx = (y * width + x) * 4;
+      if ((pixels[idx] * 3 + pixels[idx + 1] * 6 + pixels[idx + 2]) / 10 < 185) {
+        if (x < minL) minL = x;
+        if (x > maxR) maxR = x;
+        if (y < minT) minT = y;
+        if (y > maxB) maxB = y;
+      }
+    }
+  }
+  if (maxR < minL || maxB < minT) return null;
+  return { l: minL, t: minT, r: maxR, b: maxB, avgLineH };
 }

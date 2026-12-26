@@ -39,6 +39,10 @@ const els = {
   nikkudColorRow: document.getElementById('nikkud-color-row'),
   btnNikkudUndo: document.getElementById('btn-nikkud-undo'),
   btnNikkudClose: document.getElementById('btn-nikkud-close'),
+  shapeBar: document.getElementById('shape-bar'),
+  btnShapeBox: document.getElementById('btn-shape-box'),
+  btnShapeOval: document.getElementById('btn-shape-oval'),
+  btnShapeClose: document.getElementById('btn-shape-close'),
   cursorNikkudPreview: document.getElementById('cursor-nikkud-preview'),
   btnSpotlight: document.getElementById('btn-spotlight'),
   btnLaser: document.getElementById('btn-laser'),
@@ -137,6 +141,7 @@ const thumbCache = new Map();
 let sessionSaveTimer = null;
 let restoringSession = false;
 let lastCursorPos = { x: 640, y: 400 };
+let lastShapeTool = 'box';
 
 function getLang() {
   return config?.ui?.language === 'he' ? 'he' : 'en';
@@ -1031,6 +1036,7 @@ function openQuickMenu() {
         ...(mode === 'pdf' ? [
           { label: `🖍 ${pdfViewer.highlightTool === 'text' ? t('highlightOn') : t('highlightOff')}`, action: () => toggleHighlightTool('text') },
           { label: `▭ ${pdfViewer.highlightTool === 'box' ? t('boxOn') : t('boxOff')}`, action: () => toggleHighlightTool('box') },
+          { label: `⬭ ${pdfViewer.highlightTool === 'oval' ? t('ovalOn') : t('ovalOff')}`, action: () => toggleHighlightTool('oval') },
           { label: `אָ ${pdfViewer.highlightTool === 'nikkud' ? t('nikkudOn') : t('nikkudOff')}`, action: () => toggleHighlightTool('nikkud') },
           { label: `⌫ ${pdfViewer.highlightTool === 'erase' ? t('eraseOn') : t('eraseOff')}`, action: () => toggleHighlightTool('erase') },
           { label: `↶ ${t('undoHighlight')}`, action: () => handleAction('undo-highlight') },
@@ -1113,10 +1119,16 @@ function syncHighlightUI() {
   document.documentElement.style.setProperty('--hl-active-border', col.fill);
   document.documentElement.style.setProperty('--hl-active-text', col.text);
 
+  const isShape = tool === 'box' || tool === 'oval';
   els.btnHighlight?.classList.toggle('active', tool === 'text');
-  els.btnBoxHighlight?.classList.toggle('active', tool === 'box');
+  els.btnBoxHighlight?.classList.toggle('active', isShape);
+  const boxIcon = els.btnBoxHighlight?.querySelector('.btn-icon');
+  if (boxIcon) boxIcon.textContent = lastShapeTool === 'oval' ? '⬭' : '▭';
   els.btnNikkud?.classList.toggle('active', tool === 'nikkud');
   els.btnHlErase?.classList.toggle('active', tool === 'erase');
+  els.shapeBar?.classList.toggle('hidden', !(mode === 'pdf' && isShape));
+  els.btnShapeBox?.classList.toggle('active', tool === 'box');
+  els.btnShapeOval?.classList.toggle('active', tool === 'oval');
   els.btnSpotlight?.classList.toggle('active', overlays.spotlightOn);
   els.btnLaser?.classList.toggle('active', overlays.laserOn);
   els.btnBlackout?.classList.toggle('active', overlays.blackoutOn);
@@ -1140,7 +1152,7 @@ function syncHighlightUI() {
       b.classList.toggle('active', b.dataset.nkColor === pdfViewer.nikkudColor);
     });
   }
-  els.cursor.classList.toggle('highlight-active', mode === 'pdf' && (tool === 'text' || tool === 'box'));
+  els.cursor.classList.toggle('highlight-active', mode === 'pdf' && (tool === 'text' || tool === 'box' || tool === 'oval'));
   els.cursor.classList.toggle('cursor-erase', mode === 'pdf' && tool === 'erase');
   els.cursor.classList.toggle('cursor-nikkud', showNikkud);
   if (els.cursorNikkudPreview) {
@@ -1158,10 +1170,12 @@ function syncHighlightUI() {
 function toggleHighlightTool(tool) {
   const next = pdfViewer.highlightTool === tool ? null : tool;
   if (next && overlays.laserOn) overlays.setLaser(false);
+  if (next === 'box' || next === 'oval') lastShapeTool = next;
   pdfViewer.setHighlightTool(next);
   syncHighlightUI();
   if (next === 'text') showToast(t('highlightOnToast'), 1800);
   else if (next === 'box') showToast(t('boxOnToast'), 1800);
+  else if (next === 'oval') showToast(t('ovalOnToast'), 1800);
   else if (next === 'nikkud') showToast(t('nikkudOnToast'), 2200);
   else if (next === 'erase') showToast(t('eraseOnToast'), 1800);
   else showToast(t('highlightOffToast'), 1500);
@@ -1282,6 +1296,9 @@ async function handleAction(type, payload = {}) {
     case 'toggle-box-highlight':
       if (mode === 'pdf') toggleHighlightTool('box');
       break;
+    case 'toggle-oval-highlight':
+      if (mode === 'pdf') toggleHighlightTool('oval');
+      break;
     case 'toggle-nikkud':
       if (mode === 'pdf') toggleHighlightTool('nikkud');
       break;
@@ -1390,7 +1407,33 @@ document.getElementById('btn-fit-page').addEventListener('click', () => mode ===
 document.getElementById('btn-rotate').addEventListener('click', () => handleAction('rotate'));
 document.getElementById('btn-pure-fs').addEventListener('click', () => setPureFullscreen(true));
 els.btnHighlight?.addEventListener('click', () => toggleHighlightTool('text'));
-els.btnBoxHighlight?.addEventListener('click', () => toggleHighlightTool('box'));
+els.btnBoxHighlight?.addEventListener('click', () => {
+  if (pdfViewer.highlightTool === 'box' || pdfViewer.highlightTool === 'oval') {
+    toggleHighlightTool(pdfViewer.highlightTool);
+  } else {
+    toggleHighlightTool(lastShapeTool);
+  }
+});
+els.shapeBar?.addEventListener('pointerdown', (e) => e.stopPropagation());
+els.btnShapeBox?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  lastShapeTool = 'box';
+  pdfViewer.setHighlightTool('box');
+  syncHighlightUI();
+  showToast(t('boxOnToast'), 1800);
+});
+els.btnShapeOval?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  lastShapeTool = 'oval';
+  pdfViewer.setHighlightTool('oval');
+  syncHighlightUI();
+  showToast(t('ovalOnToast'), 1800);
+});
+els.btnShapeClose?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  pdfViewer.setHighlightTool(null);
+  syncHighlightUI();
+});
 els.btnNikkud?.addEventListener('click', () => toggleHighlightTool('nikkud'));
 els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
   sw.addEventListener('click', () => setHighlightColor(sw.dataset.hlColor));

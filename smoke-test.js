@@ -306,6 +306,53 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         throw new Error('Box Highlighter smoke test failed: ' + JSON.stringify(boxAfter));
       }
 
+      // Oval Shape Outline smoke test (floating #shape-bar visible + .pdf-hl-oval rendered + undo)
+      const ovalRects = await whiteboardWin.webContents.executeJavaScript(`
+        (async () => {
+          window.__wbTest.action('set-highlight-color', { color: 'pink' });
+          window.__wbTest.action('toggle-oval-highlight');
+          await new Promise(r => setTimeout(r, 100));
+          const shapeBar = document.getElementById('shape-bar');
+          const slot = document.querySelector('.pdf-page-slot');
+          if (!slot) return null;
+          const r = slot.getBoundingClientRect();
+          const x1 = Math.round(Math.max(r.left + 20, r.left + r.width * 0.2));
+          const x2 = Math.round(Math.min(r.right - 20, r.left + r.width * 0.8));
+          const y1 = Math.round(Math.max(r.top + 20, r.top + r.height * 0.18));
+          const y2 = Math.round(Math.min(r.bottom - 20, r.top + r.height * 0.38));
+          const st = window.__wbTest.getState();
+          return {
+            tool: st.highlightTool,
+            shapeBarVisible: Boolean(shapeBar && !shapeBar.classList.contains('hidden')),
+            x1, y1, x2, y2,
+          };
+        })();
+      `);
+      if (!ovalRects || ovalRects.tool !== 'oval' || !ovalRects.shapeBarVisible) {
+        throw new Error('Oval highlight tool or shape bar failed to activate: ' + JSON.stringify(ovalRects));
+      }
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: ovalRects.x1, y: ovalRects.y1 });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: ovalRects.x1, y: ovalRects.y1, button: 'left', clickCount: 1 });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: ovalRects.x2, y: ovalRects.y2 });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: ovalRects.x2, y: ovalRects.y2, button: 'left', clickCount: 1 });
+      await new Promise((r) => setTimeout(r, 300));
+      const ovalAfter = await whiteboardWin.webContents.executeJavaScript(`
+        (async () => {
+          const countAfterOval = window.__wbTest.getState().highlightCount;
+          const ovalEls = document.querySelectorAll('.pdf-hl-oval').length;
+          window.__wbTest.action('undo-highlight');
+          await new Promise(r => setTimeout(r, 150));
+          const countAfterUndo = window.__wbTest.getState().highlightCount;
+          window.__wbTest.action('toggle-oval-highlight');
+          const toolAfterOff = window.__wbTest.getState().highlightTool;
+          return { countAfterOval, ovalEls, countAfterUndo, toolAfterOff };
+        })();
+      `);
+      console.log('Oval Highlighter Test:', JSON.stringify(ovalAfter));
+      if (ovalAfter.countAfterOval !== 1 || ovalAfter.ovalEls !== 1 || ovalAfter.countAfterUndo !== 0 || ovalAfter.toolAfterOff !== null) {
+        throw new Error('Oval Highlighter smoke test failed: ' + JSON.stringify(ovalAfter));
+      }
+
       // Auto-save Annotations + Tap-to-Erase + Spotlight/Laser/Blackout/Freeze smoke tests
       const saveKey = samplePdf.trim().toLowerCase();
       const eraseSetup = await whiteboardWin.webContents.executeJavaScript(`
@@ -330,14 +377,18 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
       await new Promise((r) => setTimeout(r, 300));
       const savedCount = (getAnnotations()[saveKey] || []).length;
 
-      await whiteboardWin.webContents.executeJavaScript(`
+      const eraseTarget = await whiteboardWin.webContents.executeJavaScript(`
         (async () => {
           window.__wbTest.action('toggle-erase-highlight');
           await new Promise(r => setTimeout(r, 80));
+          const box = document.querySelector('.pdf-hl-box');
+          if (!box) return null;
+          const r = box.getBoundingClientRect();
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
         })();
       `);
-      const midX = Math.round((eraseSetup.x1 + eraseSetup.x2) / 2);
-      const midY = Math.round((eraseSetup.y1 + eraseSetup.y2) / 2);
+      const midX = eraseTarget ? eraseTarget.x : Math.round((eraseSetup.x1 + eraseSetup.x2) / 2);
+      const midY = eraseTarget ? eraseTarget.y : Math.round((eraseSetup.y1 + eraseSetup.y2) / 2);
       whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: midX, y: midY });
       whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: midX, y: midY, button: 'left', clickCount: 1 });
       whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: midX, y: midY, button: 'left', clickCount: 1 });

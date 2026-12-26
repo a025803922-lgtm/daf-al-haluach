@@ -813,6 +813,10 @@ body.theme-light .viewer-view {
   box-sizing: border-box;
 }
 
+.pdf-hl-oval {
+  border-radius: 50%;
+}
+
 .pdf-hl-preview {
   position: absolute;
   background: rgba(255, 235, 59, 0.45);
@@ -1744,6 +1748,63 @@ body.pure-fullscreen .nikkud-bar {
 .nk-close-btn:hover {
   background: #e11d48;
   border-color: #fda4af;
+}
+
+/* Floating Border Shape Selector Bar (Square / Oval) */
+.shape-bar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(calc(-50% - var(--sidebar-w) / 2));
+  bottom: 14px;
+  z-index: 50;
+  background: rgba(11, 18, 36, 0.97);
+  border: 2px solid #38bdf8;
+  border-radius: 16px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+
+body.pure-fullscreen .shape-bar {
+  transform: translateX(-50%);
+}
+
+.shape-bar-btn {
+  min-width: 120px;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 2px solid #475569;
+  background: #172338;
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: none;
+  white-space: nowrap;
+}
+
+.shape-bar-btn:hover {
+  border-color: #38bdf8;
+}
+
+.shape-bar-btn.active {
+  background: #0284c7;
+  border-color: #7dd3fc;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.4);
+}
+
+.shape-bar-icon {
+  font-size: 20px;
+  line-height: 1;
 }
 
 .whiteboard-cursor.cursor-nikkud svg {
