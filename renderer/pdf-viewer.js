@@ -498,8 +498,8 @@ export class PdfViewer {
     } else if (this.nikkudSizeMode === 'lg') {
       stampPx = 15 * vp.scale;
     } else if (letterBox) {
-      // Auto-size directly to the clicked letter's typographic body height
-      stampPx = clamp(letterBox.bodyH * 0.44, 6.5, 26);
+      // Auto-size directly to the clicked letter's typographic body height (compact for tight Gemara lines)
+      stampPx = clamp(letterBox.bodyH * 0.36, 6, 22);
     } else {
       // Fallback: auto-size to nearest digital text box if user clicked in open margin
       const boxes = await this._getPageTextBoxes(pageNum);
@@ -740,6 +740,22 @@ export class PdfViewer {
     await this._rebuildLayout();
     this.scrollEl.scrollTop = st;
     this.scrollEl.scrollLeft = sl;
+  }
+
+  undoNikkud() {
+    let idx = -1;
+    for (let i = this.highlights.length - 1; i >= 0; i--) {
+      if (this.highlights[i].kind === 'nikkud') {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -1) return false;
+    const [removed] = this.highlights.splice(idx, 1);
+    this._renderPageHighlights(removed.page);
+    this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
+    this.onChange(this.getState());
+    return true;
   }
 
   undoHighlight() {

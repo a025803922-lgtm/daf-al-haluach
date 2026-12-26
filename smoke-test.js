@@ -486,7 +486,24 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
           return count;
         })();
       `);
-      console.log('Nikkud Stamp Test:', JSON.stringify({ ...nkSetup, ...nkProtected, nkAfterErase }));
+      // Verify dedicated Nikkud Undo button in #nikkud-bar removes last Nikkud mark
+      await whiteboardWin.webContents.executeJavaScript(`window.__wbTest.action('toggle-nikkud');`);
+      await new Promise((r) => setTimeout(r, 80));
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: nkSetup.x, y: nkSetup.y });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
+      await new Promise((r) => setTimeout(r, 200));
+      const nkUndoRes = await whiteboardWin.webContents.executeJavaScript(`
+        (async () => {
+          const before = window.__wbTest.getState().nikkudCount;
+          document.getElementById('btn-nikkud-undo').click();
+          await new Promise(r => setTimeout(r, 100));
+          const after = window.__wbTest.getState().nikkudCount;
+          window.__wbTest.action('toggle-nikkud');
+          return { before, after };
+        })();
+      `);
+      console.log('Nikkud Stamp Test:', JSON.stringify({ ...nkSetup, ...nkProtected, nkAfterErase, nkUndoRes }));
       if (
         !nkSetup.barVisible ||
         nkSetup.markCount !== 11 ||
@@ -495,7 +512,9 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         nkProtected.afterStamp !== 1 ||
         nkProtected.stampEls !== 1 ||
         nkProtected.afterUndoClear !== 1 ||
-        nkAfterErase !== 0
+        nkAfterErase !== 0 ||
+        nkUndoRes.before !== 1 ||
+        nkUndoRes.after !== 0
       ) {
         throw new Error('Nikkud Stamp smoke test failed');
       }

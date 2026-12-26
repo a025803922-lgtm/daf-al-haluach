@@ -37,6 +37,7 @@ const els = {
   nikkudMarksRow: document.getElementById('nikkud-marks-row'),
   nikkudSizeRow: document.getElementById('nikkud-size-row'),
   nikkudColorRow: document.getElementById('nikkud-color-row'),
+  btnNikkudUndo: document.getElementById('btn-nikkud-undo'),
   btnNikkudClose: document.getElementById('btn-nikkud-close'),
   cursorNikkudPreview: document.getElementById('cursor-nikkud-preview'),
   btnSpotlight: document.getElementById('btn-spotlight'),
@@ -1310,6 +1311,11 @@ async function handleAction(type, payload = {}) {
     case 'toggle-crisp-ink':
       cycleInkDarkness();
       break;
+    case 'undo-nikkud':
+      if (mode === 'pdf') {
+        showToast(pdfViewer.undoNikkud() ? t('nikkudUndone') : t('noNikkud'), 1100);
+      }
+      break;
     case 'undo-highlight':
       if (mode === 'pdf') {
         showToast(pdfViewer.undoHighlight() ? t('highlightUndone') : t('noHighlights'), 1100);
@@ -1425,6 +1431,10 @@ els.nikkudColorRow?.querySelectorAll('[data-nk-color]').forEach((b) => {
     pdfViewer.setNikkudColor(b.dataset.nkColor);
     syncHighlightUI();
   });
+});
+els.btnNikkudUndo?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  showToast(pdfViewer.undoNikkud() ? t('nikkudUndone') : t('noNikkud'), 1100);
 });
 els.btnNikkudClose?.addEventListener('click', (e) => {
   e.stopPropagation();

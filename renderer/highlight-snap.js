@@ -462,17 +462,21 @@ export function findLetterBoxAtPixel({
     return (pixels[idx] * 3 + pixels[idx + 1] * 6 + pixels[idx + 2]) / 10 < 185;
   };
 
-  // Horizontal ink counts per row to identify text lines in the crop
+  // Horizontal ink counts per row within a local window around clickX
+  // so distant ascenders/descenders never bridge two tight lines together
+  const winHalf = Math.round(18 * scaleX);
+  const wx1 = Math.max(0, cx - winHalf);
+  const wx2 = Math.min(width - 1, cx + winHalf);
   const rowCounts = new Uint16Array(height);
   for (let y = 0; y < height; y++) {
     let c = 0;
-    for (let x = 0; x < width; x++) {
+    for (let x = wx1; x <= wx2; x++) {
       if (isInk(x, y)) c++;
     }
     rowCounts[y] = c;
   }
 
-  const maxGap = Math.max(2, Math.round(scaleY * 2));
+  const maxGap = Math.max(1, Math.round(scaleY * 1.0));
   const minH = Math.max(5, Math.round(scaleY * 5));
   const bands = [];
   let inRun = false;
@@ -493,22 +497,29 @@ export function findLetterBoxAtPixel({
   if (inRun && rLast - rStart + 1 >= minH) bands.push([rStart, rLast]);
   if (bands.length === 0) return null;
 
-  // Choose the line band containing clickY, or the nearest band within maxDist
+  // Choose the line band strictly containing clickY, else honor preferLine in white gaps
   const maxLineDist = Math.round(22 * scaleY);
-  let chosen = null;
-  let bestScore = Infinity;
-  for (const b of bands) {
-    const [lt, lb] = b;
-    let dist = 0;
-    if (cy < lt) dist = lt - cy;
-    else if (cy > lb) dist = cy - lb;
-    if (dist > maxLineDist) continue;
-    let score = dist;
-    if (preferLine === 'above' && cy > lb) score *= 0.72;
-    else if (preferLine === 'below' && cy < lt) score *= 0.72;
-    if (score < bestScore) {
-      bestScore = score;
-      chosen = b;
+  let chosen = bands.find(([lt, lb]) => cy >= lt && cy <= lb) || null;
+  if (!chosen) {
+    const pickNearest = (list) => {
+      let best = null;
+      let bestDist = Infinity;
+      for (const b of list) {
+        const [lt, lb] = b;
+        const dist = cy < lt ? lt - cy : cy > lb ? cy - lb : 0;
+        if (dist <= maxLineDist && dist < bestDist) {
+          bestDist = dist;
+          best = b;
+        }
+      }
+      return best;
+    };
+    if (preferLine === 'above') {
+      chosen = pickNearest(bands.filter(([, lb]) => lb < cy)) || pickNearest(bands);
+    } else if (preferLine === 'below') {
+      chosen = pickNearest(bands.filter(([lt]) => lt > cy)) || pickNearest(bands);
+    } else {
+      chosen = pickNearest(bands);
     }
   }
   if (!chosen) return null;
@@ -602,14 +613,14 @@ export function computeNikkudAnchor(markId, letterBox, stampPx) {
     return { cx: midX, cy: (letterBox.bodyTop + letterBox.bodyBot) / 2 };
   }
   if (markId === 'cholam') {
-    return { cx: letterBox.charL - stampPx * 0.08, cy: topY - stampPx * 0.36 };
+    return { cx: letterBox.charL - stampPx * 0.08, cy: topY - stampPx * 0.28 };
   }
   if (markId === 'shin') {
-    return { cx: letterBox.charR - charW * 0.14, cy: topY - stampPx * 0.34 };
+    return { cx: letterBox.charR - charW * 0.14, cy: topY - stampPx * 0.26 };
   }
   if (markId === 'sin') {
-    return { cx: letterBox.charL + charW * 0.14, cy: topY - stampPx * 0.34 };
+    return { cx: letterBox.charL + charW * 0.14, cy: topY - stampPx * 0.26 };
   }
   // Bottom vowels: kamatz, patach, tzere, segol, chirik, kubutz, shva
-  return { cx: midX, cy: letterBox.bodyBot + stampPx * 0.5 };
+  return { cx: midX, cy: letterBox.bodyBot + stampPx * 0.34 };
 }

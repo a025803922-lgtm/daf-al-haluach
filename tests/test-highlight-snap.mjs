@@ -187,4 +187,29 @@ import {
   assert.ok(shin.cx > sin.cx, 'shin dot must be right of sin dot');
 }
 
+// 8. Tight two-line gap: clicking below Line 1 (even slightly closer to Line 2) stays on Line 1 for bottom vowels
+{
+  const w = 72;
+  const h = 68;
+  const px = new Uint8ClampedArray(w * h * 4);
+  px.fill(255);
+  const fillRect = (x1, x2, y1, y2) => {
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        const idx = (y * w + x) * 4;
+        px[idx] = 0; px[idx + 1] = 0; px[idx + 2] = 0;
+      }
+    }
+  };
+  fillRect(26, 44, 10, 27); // Line 1
+  fillRect(26, 44, 34, 51); // Line 2 (only 6px white gap: y=28..33)
+
+  // Click at y=32 (closer to Line 2 than Line 1!) with preferLine='above'
+  const b1 = findLetterBoxAtPixel({ pixels: px, width: w, height: h, clickX: 35, clickY: 32, scaleX: 1, scaleY: 1, preferLine: 'above' });
+  assert.ok(b1, 'should find Line 1');
+  assert.strictEqual(b1.bodyBot, 27, 'bottom vowel click in gap must stay anchored to Line 1, NOT jump to Line 2');
+  const kamatz = computeNikkudAnchor('kamatz', b1, 8);
+  assert.ok(kamatz.cy > 27 && kamatz.cy < 34, `kamatz should sit cleanly in the gap below Line 1 (got ${kamatz.cy})`);
+}
+
 console.log('HIGHLIGHT SNAP TESTS PASSED!');
