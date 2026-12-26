@@ -514,28 +514,19 @@ export class PdfViewer {
 
   clearHighlights() {
     if (this.highlights.length === 0) return 0;
-    const hasOnCurrent = this.highlights.some((h) => h.page === this.currentPage);
-    const pages = new Set();
     let removedCount = 0;
-    if (hasOnCurrent) {
-      this.highlights = this.highlights.filter((h) => {
-        if (h.page === this.currentPage) {
-          pages.add(h.page);
-          removedCount++;
-          return false;
-        }
-        return true;
-      });
-    } else {
-      removedCount = this.highlights.length;
-      for (const h of this.highlights) pages.add(h.page);
-      this.highlights = [];
-    }
-    for (const p of pages) this._renderPageHighlights(p);
+    this.highlights = this.highlights.filter((h) => {
+      if (h.page === this.currentPage) {
+        removedCount++;
+        return false;
+      }
+      return true;
+    });
     if (removedCount > 0) {
+      this._renderPageHighlights(this.currentPage);
       this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
+      this.onChange(this.getState());
     }
-    this.onChange(this.getState());
     return removedCount;
   }
 
