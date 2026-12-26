@@ -136,6 +136,7 @@ let thumbRunToken = 0;
 const thumbCache = new Map();
 let sessionSaveTimer = null;
 let restoringSession = false;
+let lastCursorPos = { x: 640, y: 400 };
 
 function getLang() {
   return config?.ui?.language === 'he' ? 'he' : 'en';
@@ -1215,7 +1216,7 @@ async function handleAction(type, payload = {}) {
       break;
     case 'zoom-in':
       if (mode === 'pdf') {
-        await pdfViewer.zoomBy(zoomStep);
+        await pdfViewer.zoomBy(zoomStep, payload.fromSidebar ? null : lastCursorPos);
         showToast(`${t('zoomPrefix')}: ${Math.round(pdfViewer.zoom * 100)}%`, 1100);
       } else if (mode === 'image') {
         imageZoom = Math.min(10.0, imageZoom + zoomStep);
@@ -1228,7 +1229,7 @@ async function handleAction(type, payload = {}) {
       break;
     case 'zoom-out':
       if (mode === 'pdf') {
-        await pdfViewer.zoomBy(-zoomStep);
+        await pdfViewer.zoomBy(-zoomStep, payload.fromSidebar ? null : lastCursorPos);
         showToast(`${t('zoomPrefix')}: ${Math.round(pdfViewer.zoom * 100)}%`, 1100);
       } else if (mode === 'image') {
         imageZoom = Math.max(0.2, imageZoom - zoomStep);
@@ -1382,8 +1383,8 @@ document.getElementById('btn-close-viewer').addEventListener('click', () => swit
 els.btnNewTab.addEventListener('click', () => switchMode('explorer'));
 document.getElementById('btn-prev-page').addEventListener('click', () => pdfViewer.goToPage(pdfViewer.currentPage - 1));
 document.getElementById('btn-next-page').addEventListener('click', () => pdfViewer.goToPage(pdfViewer.currentPage + 1));
-document.getElementById('btn-zoom-in').addEventListener('click', () => handleAction('zoom-in'));
-document.getElementById('btn-zoom-out').addEventListener('click', () => handleAction('zoom-out'));
+document.getElementById('btn-zoom-in').addEventListener('click', () => handleAction('zoom-in', { fromSidebar: true }));
+document.getElementById('btn-zoom-out').addEventListener('click', () => handleAction('zoom-out', { fromSidebar: true }));
 document.getElementById('btn-fit-width').addEventListener('click', () => mode === 'pdf' ? pdfViewer.fitWidth() : fitImageWidth());
 document.getElementById('btn-fit-page').addEventListener('click', () => mode === 'pdf' ? pdfViewer.fitPage() : fitImagePage());
 document.getElementById('btn-rotate').addEventListener('click', () => handleAction('rotate'));
@@ -1450,6 +1451,7 @@ els.btnBlackout?.addEventListener('click', () => overlays.setBlackout(!overlays.
 document.getElementById('btn-view-settings')?.addEventListener('click', () => settingsPanel.open());
 els.blackoutOverlay?.addEventListener('click', () => overlays.setBlackout(false));
 els.pdfView?.addEventListener('mousemove', (e) => {
+  lastCursorPos = { x: e.clientX, y: e.clientY };
   if (overlays.spotlightOn) overlays.updateSpotlightPos(e.clientY);
 });
 els.pdfView?.addEventListener('pointerdown', (e) => {
@@ -1472,6 +1474,7 @@ let pendingCursor = null;
 let cursorRaf = 0;
 
 api.onCursor(({ x, y }) => {
+  lastCursorPos = { x, y };
   pendingCursor = { x, y };
   if (cursorRaf) return;
   cursorRaf = requestAnimationFrame(() => {

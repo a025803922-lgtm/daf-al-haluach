@@ -613,14 +613,14 @@ export function computeNikkudAnchor(markId, letterBox, stampPx) {
     return { cx: midX, cy: (letterBox.bodyTop + letterBox.bodyBot) / 2 };
   }
   if (markId === 'cholam') {
-    return { cx: letterBox.charL - stampPx * 0.08, cy: topY - stampPx * 0.28 };
+    return { cx: letterBox.charL - stampPx * 0.08, cy: topY - stampPx * 0.46 };
   }
   if (markId === 'shin') {
-    return { cx: letterBox.charR - charW * 0.14, cy: topY - stampPx * 0.26 };
+    return { cx: letterBox.charR - charW * 0.14, cy: topY - stampPx * 0.44 };
   }
   if (markId === 'sin') {
-    return { cx: letterBox.charL + charW * 0.14, cy: topY - stampPx * 0.26 };
+    return { cx: letterBox.charL + charW * 0.14, cy: topY - stampPx * 0.44 };
   }
   // Bottom vowels: kamatz, patach, tzere, segol, chirik, kubutz, shva
-  return { cx: midX, cy: letterBox.bodyBot + stampPx * 0.34 };
+  return { cx: midX, cy: letterBox.bodyBot + stampPx * 0.56 };
 }

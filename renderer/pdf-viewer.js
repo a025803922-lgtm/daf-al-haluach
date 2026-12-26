@@ -490,16 +490,16 @@ export class PdfViewer {
       }
     } catch {}
 
-    let stampPx = 10.5 * vp.scale;
+    let stampPx = 12 * vp.scale;
     if (this.nikkudSizeMode === 'sm') {
-      stampPx = 7 * vp.scale;
+      stampPx = 8 * vp.scale;
     } else if (this.nikkudSizeMode === 'md') {
-      stampPx = 10.5 * vp.scale;
+      stampPx = 12 * vp.scale;
     } else if (this.nikkudSizeMode === 'lg') {
-      stampPx = 15 * vp.scale;
+      stampPx = 17 * vp.scale;
     } else if (letterBox) {
-      // Auto-size directly to the clicked letter's typographic body height (compact for tight Gemara lines)
-      stampPx = clamp(letterBox.bodyH * 0.36, 6, 22);
+      // Auto-size directly to the clicked letter's typographic body height
+      stampPx = clamp(letterBox.bodyH * 0.48, 8, 28);
     } else {
       // Fallback: auto-size to nearest digital text box if user clicked in open margin
       const boxes = await this._getPageTextBoxes(pageNum);
@@ -521,7 +521,7 @@ export class PdfViewer {
           }
         }
         if (matchedH > 0) {
-          stampPx = clamp(matchedH * 0.44, 6.5, 26);
+          stampPx = clamp(matchedH * 0.48, 8, 28);
         }
       }
     }
@@ -931,23 +931,70 @@ export class PdfViewer {
     return Math.max(0.4, Math.min(3.5, Math.min(availW / this.baseViewport.width, availH / this.baseViewport.height)));
   }
 
-  async setZoom(newZoom) {
+  async setZoom(newZoom, anchorClientPos = null) {
     if (!this.pdfDoc) return;
     const clamped = Math.max(0.5, Math.min(10.0, newZoom));
     if (Math.abs(clamped - this.zoom) < 0.01) return;
+
+    const sr = this.scrollEl.getBoundingClientRect();
+    const hasAnchor = Boolean(
+      anchorClientPos &&
+      Number.isFinite(anchorClientPos.x) &&
+      Number.isFinite(anchorClientPos.y) &&
+      anchorClientPos.x >= sr.left &&
+      anchorClientPos.x <= sr.right &&
+      anchorClientPos.y >= sr.top &&
+      anchorClientPos.y <= sr.bottom
+    );
+    const anchorClientX = hasAnchor ? anchorClientPos.x : sr.left + this.scrollEl.clientWidth / 2;
+    const anchorClientY = hasAnchor ? anchorClientPos.y : sr.top + this.scrollEl.clientHeight / 2;
+    const anchorViewX = anchorClientX - sr.left;
+    const anchorViewY = anchorClientY - sr.top;
+
+    let pageIdx = -1;
+    let normX = 0.5;
+    let normY = 0.5;
+    if (this.slots.length > 0) {
+      let bestDist = Infinity;
+      for (let i = 0; i < this.slots.length; i++) {
+        const r = this.slots[i].getBoundingClientRect();
+        if (anchorClientY >= r.top && anchorClientY <= r.bottom) {
+          pageIdx = i;
+          break;
+        }
+        const dist = anchorClientY < r.top ? r.top - anchorClientY : anchorClientY - r.bottom;
+        if (dist < bestDist) {
+          bestDist = dist;
+          pageIdx = i;
+        }
+      }
+      const tr = this.slots[pageIdx].getBoundingClientRect();
+      normX = tr.width > 0 ? Math.max(0, Math.min(1, (anchorClientX - tr.left) / tr.width)) : 0.5;
+      normY = tr.height > 0 ? Math.max(0, Math.min(1, (anchorClientY - tr.top) / tr.height)) : 0.5;
+      this.currentPage = pageIdx + 1;
+    }
+
     const ratioY = this.scrollEl.scrollHeight > 0 ? this.scrollEl.scrollTop / this.scrollEl.scrollHeight : 0;
     const ratioX = this.scrollEl.scrollWidth > 0 ? (this.scrollEl.scrollLeft + this.scrollEl.clientWidth / 2) / this.scrollEl.scrollWidth : 0.5;
     this.zoom = clamped;
     await this._rebuildLayout();
-    this.scrollEl.scrollTop = ratioY * this.scrollEl.scrollHeight;
-    if (this.scrollEl.scrollWidth > this.scrollEl.clientWidth) {
-      this.scrollEl.scrollLeft = Math.max(0, ratioX * this.scrollEl.scrollWidth - this.scrollEl.clientWidth / 2);
+
+    if (pageIdx >= 0 && this.slots[pageIdx]) {
+      const nr = this.slots[pageIdx].getBoundingClientRect();
+      const sr2 = this.scrollEl.getBoundingClientRect();
+      this.scrollEl.scrollLeft = Math.max(0, Math.round((nr.left - sr2.left) + this.scrollEl.scrollLeft + normX * nr.width - anchorViewX));
+      this.scrollEl.scrollTop = Math.max(0, Math.round((nr.top - sr2.top) + this.scrollEl.scrollTop + normY * nr.height - anchorViewY));
+    } else {
+      this.scrollEl.scrollTop = ratioY * this.scrollEl.scrollHeight;
+      if (this.scrollEl.scrollWidth > this.scrollEl.clientWidth) {
+        this.scrollEl.scrollLeft = Math.max(0, ratioX * this.scrollEl.scrollWidth - this.scrollEl.clientWidth / 2);
+      }
     }
     this.onChange(this.getState());
   }
 
-  async zoomBy(delta) {
-    await this.setZoom(this.zoom + delta);
+  async zoomBy(delta, anchorClientPos = null) {
+    await this.setZoom(this.zoom + delta, anchorClientPos);
   }
 
   async fitWidth() {
