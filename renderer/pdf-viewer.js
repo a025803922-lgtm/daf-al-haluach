@@ -1,4 +1,5 @@
 import * as pdfjsLib from 'app://local/vendor/pdfjs/legacy/build/pdf.mjs';
+import { splitAndMergeWordBoxes, selectWholeWordRects, snapScannedSelectionFromPixels } from './highlight-snap.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'app://local/vendor/pdfjs/legacy/build/pdf.worker.mjs';
 
@@ -186,10 +187,11 @@ export class PdfViewer {
     if (this.pageTextBoxes.has(pageNum)) {
       return this.pageTextBoxes.get(pageNum);
     }
-    const boxes = [];
+    let boxes = [];
     try {
       const page = await this.pdfDoc.getPage(pageNum);
       const tc = await page.getTextContent();
+      const rawItems = [];
       for (const item of tc.items) {
         if (!item || !(item.str || '').trim()) continue;
         const tx = item.transform[4];
@@ -200,7 +202,9 @@ export class PdfViewer {
         const isHeb = /[\u0590-\u05FF]/.test(item.str);
         const botFactor = isHeb ? 0.14 : 0.16;
         const topFactor = isHeb ? 0.74 : 0.84;
-        boxes.push({
+        rawItems.push({
+          str: item.str,
+          dir: item.dir || 'ltr',
           x1: tx,
           y1: ty - h * botFactor,
           x2: tx + w,
@@ -209,6 +213,7 @@ export class PdfViewer {
           h,
         });
       }
+      boxes = splitAndMergeWordBoxes(rawItems);
       // Clamp vertical bounds using neighboring lines so dense/tight-gap pages never bleed
       for (let i = 0; i < boxes.length; i++) {
         const b = boxes[i];
@@ -237,6 +242,53 @@ export class PdfViewer {
     } catch {}
     this.pageTextBoxes.set(pageNum, boxes);
     return boxes;
+  }
+
+  _snapScannedHighlight(pageNum, vp, vx1, vy1, vx2, vy2) {
+    try {
+      const slot = this.slots[pageNum - 1];
+      const canvas = slot && slot.querySelector('canvas');
+      if (!canvas || canvas.width <= 0 || canvas.height <= 0) return [];
+      const scaleX = canvas.width / Math.max(1, vp.width);
+      const scaleY = canvas.height / Math.max(1, vp.height);
+      const padX = Math.min(Math.round(320 * scaleX), Math.round(Math.max(55, (vy2 - vy1) * 2.5) * scaleX));
+      const padY = Math.round(18 * scaleY);
+
+      const cx1 = vx1 * scaleX;
+      const cy1 = vy1 * scaleY;
+      const cx2 = vx2 * scaleX;
+      const cy2 = vy2 * scaleY;
+
+      const cropX = Math.max(0, Math.floor(cx1 - padX));
+      const cropY = Math.max(0, Math.floor(cy1 - padY));
+      const cropR = Math.min(canvas.width, Math.ceil(cx2 + padX));
+      const cropB = Math.min(canvas.height, Math.ceil(cy2 + padY));
+      const cropW = cropR - cropX;
+      const cropH = cropB - cropY;
+      if (cropW <= 0 || cropH <= 0) return [];
+
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const imgData = ctx.getImageData(cropX, cropY, cropW, cropH);
+      const snapped = snapScannedSelectionFromPixels({
+        pixels: imgData.data,
+        width: cropW,
+        height: cropH,
+        dragX1: cx1 - cropX,
+        dragY1: cy1 - cropY,
+        dragX2: cx2 - cropX,
+        dragY2: cy2 - cropY,
+        scaleX,
+        scaleY,
+      });
+      return snapped.map((r) => ({
+        l: (cropX + r.l) / scaleX,
+        t: (cropY + r.t) / scaleY,
+        r: (cropX + r.r) / scaleX,
+        b: (cropY + r.b) / scaleY,
+      }));
+    } catch {
+      return [];
+    }
   }
 
   async _commitHighlight(pageNum, vx1, vy1, vx2, vy2) {
@@ -270,72 +322,22 @@ export class PdfViewer {
       finalViewRects = [{ l, t, r, b }];
     } else {
       const boxes = await this._getPageTextBoxes(pageNum);
-      let matched = [];
-      const candidates = [];
-      for (const b of boxes) {
-        const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
-        const bl = Math.min(vr[0], vr[2]);
-        const br = Math.max(vr[0], vr[2]);
-        const bt = Math.min(vr[1], vr[3]);
-        const bb = Math.max(vr[1], vr[3]);
-        if (br > vx1 && bl < vx2 && bb > vy1 && bt < vy2) {
-          const l = Math.max(bl, vx1);
-          const r = Math.min(br, vx2);
-          if (r - l >= 4) {
-            const overlapY = Math.min(bb, vy2) - Math.max(bt, vy1);
-            const minReqY = Math.min(bb - bt, vy2 - vy1) * 0.35;
-            const entry = { l, t: bt, r, b: bb, overlapY };
-            candidates.push(entry);
-            if (overlapY >= minReqY) {
-              matched.push(entry);
-            }
-          }
-        }
-      }
-      if (matched.length === 0 && candidates.length > 0) {
-        let bestOverlap = 0;
-        for (const c of candidates) {
-          if (c.overlapY > bestOverlap) bestOverlap = c.overlapY;
-        }
-        if (bestOverlap > 0) {
-          const bestItem = candidates.find((c) => c.overlapY === bestOverlap);
-          const bestMidY = (bestItem.t + bestItem.b) / 2;
-          const bestH = bestItem.b - bestItem.t;
-          matched = candidates.filter(
-            (c) => c.overlapY >= bestOverlap * 0.75 && Math.abs((c.t + c.b) / 2 - bestMidY) < bestH * 0.6
-          );
-        }
-      }
-
-      if (matched.length > 0) {
-        matched.sort((a, b) => {
-          const midA = (a.t + a.b) / 2;
-          const midB = (b.t + b.b) / 2;
-          const minH = Math.min(a.b - a.t, b.b - b.t);
-          return Math.abs(midA - midB) < minH * 0.55 ? a.l - b.l : a.t - b.t;
+      if (boxes.length > 0) {
+        const wordViewRects = boxes.map((b) => {
+          const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
+          return {
+            l: Math.min(vr[0], vr[2]),
+            t: Math.min(vr[1], vr[3]),
+            r: Math.max(vr[0], vr[2]),
+            b: Math.max(vr[1], vr[3]),
+          };
         });
-        for (const rect of matched) {
-          const prev = finalViewRects[finalViewRects.length - 1];
-          if (prev) {
-            const prevH = prev.b - prev.t;
-            const rectH = rect.b - rect.t;
-            const minH = Math.min(prevH, rectH);
-            const overlapY = Math.min(prev.b, rect.b) - Math.max(prev.t, rect.t);
-            const gapTol = Math.max(12, minH * 1.15);
-            if (overlapY >= minH * 0.45 && rect.l <= prev.r + gapTol) {
-              prev.l = Math.min(prev.l, rect.l);
-              prev.r = Math.max(prev.r, rect.r);
-              // Do not let small superscripts/footnotes stretch the line box vertically
-              if (rectH >= prevH * 0.65) {
-                prev.t = Math.min(prev.t, rect.t);
-                prev.b = Math.max(prev.b, rect.b);
-              }
-              continue;
-            }
-          }
-          finalViewRects.push({ l: rect.l, t: rect.t, r: rect.r, b: rect.b });
-        }
-      } else {
+        finalViewRects = selectWholeWordRects(wordViewRects, vx1, vy1, vx2, vy2);
+      }
+      if (finalViewRects.length === 0) {
+        finalViewRects = this._snapScannedHighlight(pageNum, vp, vx1, vy1, vx2, vy2);
+      }
+      if (finalViewRects.length === 0) {
         let t = vy1;
         let b = vy2;
         if (b - t < 18) {

@@ -1,0 +1,127 @@
+// Unit tests for whole-word PDF highlight snapping (text-layer + scanned-canvas).
+import assert from 'assert';
+import {
+  splitAndMergeWordBoxes,
+  selectWholeWordRects,
+  snapScannedSelectionFromPixels,
+} from '../renderer/highlight-snap.js';
+
+// 1. Multi-word LTR item splitting
+{
+  const words = splitAndMergeWordBoxes([
+    { str: 'hello world', dir: 'ltr', x1: 100, y1: 10, x2: 210, y2: 26, ty: 12, h: 16 },
+  ]);
+  assert.strictEqual(words.length, 2, 'should split into 2 words');
+  assert.strictEqual(words[0].str, 'hello');
+  assert.strictEqual(words[1].str, 'world');
+  assert.ok(words[0].x2 < words[1].x1, 'first word must be left of second word in LTR');
+}
+
+// 2. Multi-word RTL Hebrew with nikkud (combining marks must not skew word split)
+{
+  const words = splitAndMergeWordBoxes([
+    { str: 'הַהּוא גַּבְרָא', dir: 'rtl', x1: 100, y1: 10, x2: 220, y2: 26, ty: 12, h: 16 },
+  ]);
+  assert.strictEqual(words.length, 2, 'should split RTL Hebrew into 2 words');
+  // In RTL, the first logical word is on the RIGHT (higher x1)
+  const rightWord = words[1];
+  const leftWord = words[0];
+  assert.strictEqual(rightWord.str, 'הַהּוא');
+  assert.strictEqual(leftWord.str, 'גַּבְרָא');
+  assert.ok(rightWord.x1 > leftWord.x2);
+  // Nikkud has 0 visual weight so widths are roughly proportional to base chars (4 vs 4 -> ~50/50)
+  const wR = rightWord.x2 - rightWord.x1;
+  const wL = leftWord.x2 - leftWord.x1;
+  assert.ok(Math.abs(wR - wL) < 10, `expected balanced base-letter widths, got ${wR} vs ${wL}`);
+}
+
+// 3. Merge split per-letter Hebrew + standalone nikkud clusters into whole words
+{
+  const words = splitAndMergeWordBoxes([
+    { str: 'גַּ', dir: 'ltr', x1: 140, y1: 10, x2: 152, y2: 26, ty: 12, h: 16 },
+    { str: 'בְ', dir: 'ltr', x1: 128, y1: 10, x2: 139, y2: 26, ty: 12, h: 16 },
+    { str: 'ָ', dir: 'ltr', x1: 127, y1: 10, x2: 130, y2: 26, ty: 12, h: 16 }, // detached nikkud
+    { str: 'רָ', dir: 'ltr', x1: 115, y1: 10, x2: 127, y2: 26, ty: 12, h: 16 },
+    { str: 'א', dir: 'ltr', x1: 102, y1: 10, x2: 114, y2: 26, ty: 12, h: 16 },
+    // Space gap (12px > 16 * 0.2 = 3.2px) to next word
+    { str: 'רב', dir: 'ltr', x1: 60, y1: 10, x2: 90, y2: 26, ty: 12, h: 16 },
+  ]);
+  assert.strictEqual(words.length, 2, 'should merge 4 letter clusters into 1 word and keep separated word distinct');
+  assert.ok(words[0].x1 === 60 && words[0].x2 === 90);
+  assert.ok(words[1].x1 === 102 && words[1].x2 === 152);
+}
+
+// 4. Partial-word drag snaps to full word without grabbing barely grazed neighbor
+{
+  const wordRects = [
+    { l: 10, t: 20, r: 60, b: 40 },   // word 1 (50px wide)
+    { l: 72, t: 20, r: 132, b: 40 },  // word 2 (60px wide)
+    { l: 144, t: 20, r: 194, b: 40 }, // word 3 (50px wide)
+  ];
+  // Drag covers 80..124 of word 2 (misses 8px on left and 8px on right)
+  const r1 = selectWholeWordRects(wordRects, 80, 22, 124, 38);
+  assert.strictEqual(r1.length, 1);
+  assert.strictEqual(r1[0].l, 72, 'left edge should snap to start of word 2');
+  assert.strictEqual(r1[0].r, 132, 'right edge should snap to end of word 2');
+
+  // Drag covers word 2 and grazes 2px of word 1 (58..60) and 2px of word 3 (144..146)
+  const r2 = selectWholeWordRects(wordRects, 58, 22, 146, 38);
+  assert.strictEqual(r2.length, 1);
+  assert.strictEqual(r2[0].l, 72, 'barely grazed left neighbor must NOT be included');
+  assert.strictEqual(r2[0].r, 132, 'barely grazed right neighbor must NOT be included');
+}
+
+// 5. Scanned-canvas pixel word snapping (3 synthetic words with 2px intra-letter gaps & 12px word spaces)
+{
+  const width = 200;
+  const height = 50;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  pixels.fill(255); // pure white background
+
+  const drawBar = (x1, x2, y1, y2) => {
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        const idx = (y * width + x) * 4;
+        pixels[idx] = 0;
+        pixels[idx + 1] = 0;
+        pixels[idx + 2] = 0;
+      }
+    }
+  };
+
+  // Word 1: x=10..42 (bars with 2px intra-letter gaps)
+  drawBar(10, 18, 15, 34);
+  drawBar(21, 29, 15, 34);
+  drawBar(32, 42, 15, 34);
+
+  // Word 2: x=56..126 (5 letters separated by 2px gaps; 14px gap from word 1 and word 3)
+  drawBar(56, 66, 15, 34);   // missed first letter on left!
+  drawBar(69, 80, 15, 34);
+  drawBar(83, 95, 15, 34);
+  drawBar(98, 110, 15, 34);
+  drawBar(113, 126, 15, 34); // missed last letter on right!
+
+  // Word 3: x=142..182
+  drawBar(142, 152, 15, 34);
+  drawBar(155, 167, 15, 34);
+  drawBar(170, 182, 15, 34);
+
+  // Drag covers middle of word 2 (72..106), missing its first letter (56..66) and last letter (113..126)
+  const snapped = snapScannedSelectionFromPixels({
+    pixels,
+    width,
+    height,
+    dragX1: 72,
+    dragY1: 18,
+    dragX2: 106,
+    dragY2: 31,
+    scaleX: 1,
+    scaleY: 1,
+  });
+
+  assert.strictEqual(snapped.length, 1, 'should detect 1 text line');
+  assert.ok(snapped[0].l <= 56 && snapped[0].l >= 48, `left edge should snap to start of word 2 (got ${snapped[0].l})`);
+  assert.ok(snapped[0].r >= 126 && snapped[0].r <= 134, `right edge should snap to end of word 2 (got ${snapped[0].r})`);
+}
+
+console.log('HIGHLIGHT SNAP TESTS PASSED!');
