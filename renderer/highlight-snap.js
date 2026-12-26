@@ -116,7 +116,7 @@ export function splitAndMergeWordBoxes(rawItems) {
         const minH = Math.min(prev.h, cur.h);
         const gap = cur.x1 - prev.x2;
         const isBullet = BULLET_RE.test(prev.str) || BULLET_RE.test(cur.str);
-        if (!isBullet && gap <= minH * 0.2) {
+        if (!isBullet && gap <= minH * 0.14) {
           prev.x1 = Math.min(prev.x1, cur.x1);
           prev.x2 = Math.max(prev.x2, cur.x2);
           prev.y1 = Math.min(prev.y1, cur.y1);
@@ -437,4 +437,179 @@ export function estimateInkLineHeightFromPixels({ pixels, width, height, scaleY 
     }
   }
   return best[1] - best[0] + 1;
+}
+
+/**
+ * Detect the single Hebrew letter ink bounding box and its line's typographic
+ * body top/baseline inside a small crop around (clickX, clickY) on a PDF canvas.
+ */
+export function findLetterBoxAtPixel({
+  pixels,
+  width,
+  height,
+  clickX,
+  clickY,
+  scaleX = 1,
+  scaleY = 1,
+  preferLine = 'auto',
+}) {
+  if (!pixels || width <= 0 || height <= 0) return null;
+  const cx = Math.max(0, Math.min(width - 1, Math.round(clickX)));
+  const cy = Math.max(0, Math.min(height - 1, Math.round(clickY)));
+
+  const isInk = (x, y) => {
+    const idx = (y * width + x) * 4;
+    return (pixels[idx] * 3 + pixels[idx + 1] * 6 + pixels[idx + 2]) / 10 < 185;
+  };
+
+  // Horizontal ink counts per row to identify text lines in the crop
+  const rowCounts = new Uint16Array(height);
+  for (let y = 0; y < height; y++) {
+    let c = 0;
+    for (let x = 0; x < width; x++) {
+      if (isInk(x, y)) c++;
+    }
+    rowCounts[y] = c;
+  }
+
+  const maxGap = Math.max(2, Math.round(scaleY * 2));
+  const minH = Math.max(5, Math.round(scaleY * 5));
+  const bands = [];
+  let inRun = false;
+  let rStart = 0;
+  let rLast = 0;
+  for (let y = 0; y < height; y++) {
+    if (rowCounts[y] >= 2) {
+      if (!inRun) {
+        inRun = true;
+        rStart = y;
+      }
+      rLast = y;
+    } else if (inRun && y - rLast > maxGap) {
+      if (rLast - rStart + 1 >= minH) bands.push([rStart, rLast]);
+      inRun = false;
+    }
+  }
+  if (inRun && rLast - rStart + 1 >= minH) bands.push([rStart, rLast]);
+  if (bands.length === 0) return null;
+
+  // Choose the line band containing clickY, or the nearest band within maxDist
+  const maxLineDist = Math.round(22 * scaleY);
+  let chosen = null;
+  let bestScore = Infinity;
+  for (const b of bands) {
+    const [lt, lb] = b;
+    let dist = 0;
+    if (cy < lt) dist = lt - cy;
+    else if (cy > lb) dist = cy - lb;
+    if (dist > maxLineDist) continue;
+    let score = dist;
+    if (preferLine === 'above' && cy > lb) score *= 0.72;
+    else if (preferLine === 'below' && cy < lt) score *= 0.72;
+    if (score < bestScore) {
+      bestScore = score;
+      chosen = b;
+    }
+  }
+  if (!chosen) return null;
+
+  const [lineTop, lineBot] = chosen;
+  // Compute line's typographic body top/baseline (ignoring sparse ascenders/descenders)
+  let peakRow = 0;
+  for (let y = lineTop; y <= lineBot; y++) {
+    if (rowCounts[y] > peakRow) peakRow = rowCounts[y];
+  }
+  let bodyTop = lineTop;
+  let bodyBot = lineBot;
+  if (peakRow >= 4) {
+    const thresh = Math.max(2, peakRow * 0.25);
+    let firstBody = -1;
+    let lastBody = -1;
+    for (let y = lineTop; y <= lineBot; y++) {
+      if (rowCounts[y] >= thresh) {
+        if (firstBody === -1) firstBody = y;
+        lastBody = y;
+      }
+    }
+    if (firstBody !== -1 && lastBody - firstBody + 1 >= minH) {
+      bodyTop = firstBody;
+      bodyBot = lastBody;
+    }
+  }
+  const bodyH = Math.max(minH, bodyBot - bodyTop + 1);
+
+  // Column ink within the chosen line band to isolate the single clicked letter
+  const colInk = new Uint16Array(width);
+  for (let x = 0; x < width; x++) {
+    let c = 0;
+    for (let y = lineTop; y <= lineBot; y++) {
+      if (isInk(x, y)) c++;
+    }
+    colInk[x] = c;
+  }
+
+  const maxSeek = Math.round(14 * scaleX);
+  let seedX = -1;
+  for (let dx = 0; dx <= maxSeek; dx++) {
+    if (cx + dx < width && colInk[cx + dx] > 0) { seedX = cx + dx; break; }
+    if (cx - dx >= 0 && colInk[cx - dx] > 0) { seedX = cx - dx; break; }
+  }
+  if (seedX === -1) return null;
+
+  let charL = seedX;
+  while (charL > 0 && colInk[charL - 1] > 0) charL--;
+  let charR = seedX;
+  while (charR < width - 1 && colInk[charR + 1] > 0) charR++;
+
+  // If adjacent letters touch on a scan, clamp around clickX to typical letter width
+  if (charR - charL > bodyH * 1.45) {
+    const estW = Math.max(4, Math.round(bodyH * 0.85));
+    const halfW = Math.round(estW / 2);
+    charL = Math.max(charL, cx - halfW);
+    charR = Math.min(charR, charL + estW);
+  }
+
+  let charT = lineBot;
+  let charB = lineTop;
+  let found = false;
+  for (let y = lineTop; y <= lineBot; y++) {
+    for (let x = charL; x <= charR; x++) {
+      if (isInk(x, y)) {
+        if (y < charT) charT = y;
+        if (y > charB) charB = y;
+        found = true;
+      }
+    }
+  }
+  if (!found) {
+    charT = bodyTop;
+    charB = bodyBot;
+  }
+
+  return { charL, charT, charR, charB, bodyTop, bodyBot, bodyH };
+}
+
+/**
+ * Compute exact typographic center (cx, cy) for a Nikkud mark anchored to a
+ * detected Hebrew letter box (all values in the same coordinate space).
+ */
+export function computeNikkudAnchor(markId, letterBox, stampPx) {
+  const charW = Math.max(1, letterBox.charR - letterBox.charL);
+  const midX = (letterBox.charL + letterBox.charR) / 2;
+  const topY = Math.min(letterBox.charT, letterBox.bodyTop);
+
+  if (markId === 'dagesh') {
+    return { cx: midX, cy: (letterBox.bodyTop + letterBox.bodyBot) / 2 };
+  }
+  if (markId === 'cholam') {
+    return { cx: letterBox.charL - stampPx * 0.08, cy: topY - stampPx * 0.36 };
+  }
+  if (markId === 'shin') {
+    return { cx: letterBox.charR - charW * 0.14, cy: topY - stampPx * 0.34 };
+  }
+  if (markId === 'sin') {
+    return { cx: letterBox.charL + charW * 0.14, cy: topY - stampPx * 0.34 };
+  }
+  // Bottom vowels: kamatz, patach, tzere, segol, chirik, kubutz, shva
+  return { cx: midX, cy: letterBox.bodyBot + stampPx * 0.5 };
 }

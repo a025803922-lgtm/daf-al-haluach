@@ -3,7 +3,8 @@ import {
   splitAndMergeWordBoxes,
   selectWholeWordRects,
   snapScannedSelectionFromPixels,
-  estimateInkLineHeightFromPixels,
+  findLetterBoxAtPixel,
+  computeNikkudAnchor,
 } from './highlight-snap.js';
 
 export const NIKKUD_COLORS = {
@@ -442,6 +443,53 @@ export class PdfViewer {
     }
 
     const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    // Detect the exact clicked Hebrew letter box & typographic baseline from the rendered canvas
+    let letterBox = null;
+    try {
+      const slot = this.slots[pageNum - 1];
+      const canvas = slot && slot.querySelector('canvas');
+      if (canvas && canvas.width > 0 && canvas.height > 0) {
+        const scaleX = canvas.width / Math.max(1, vp.width);
+        const scaleY = canvas.height / Math.max(1, vp.height);
+        const cropX = Math.max(0, Math.floor((vx - 36) * scaleX));
+        const cropY = Math.max(0, Math.floor((vy - 34) * scaleY));
+        const cropR = Math.min(canvas.width, Math.ceil((vx + 36) * scaleX));
+        const cropB = Math.min(canvas.height, Math.ceil((vy + 34) * scaleY));
+        const cropW = cropR - cropX;
+        const cropH = cropB - cropY;
+        if (cropW > 4 && cropH > 4) {
+          const preferLine = (this.nikkudMark === 'cholam' || this.nikkudMark === 'shin' || this.nikkudMark === 'sin')
+            ? 'below'
+            : this.nikkudMark === 'dagesh'
+              ? 'auto'
+              : 'above';
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          const imgData = ctx.getImageData(cropX, cropY, cropW, cropH);
+          const raw = findLetterBoxAtPixel({
+            pixels: imgData.data,
+            width: cropW,
+            height: cropH,
+            clickX: vx * scaleX - cropX,
+            clickY: vy * scaleY - cropY,
+            scaleX,
+            scaleY,
+            preferLine,
+          });
+          if (raw) {
+            letterBox = {
+              charL: (cropX + raw.charL) / scaleX,
+              charT: (cropY + raw.charT) / scaleY,
+              charR: (cropX + raw.charR) / scaleX,
+              charB: (cropY + raw.charB) / scaleY,
+              bodyTop: (cropY + raw.bodyTop) / scaleY,
+              bodyBot: (cropY + raw.bodyBot) / scaleY,
+              bodyH: raw.bodyH / scaleY,
+            };
+          }
+        }
+      }
+    } catch {}
+
     let stampPx = 10.5 * vp.scale;
     if (this.nikkudSizeMode === 'sm') {
       stampPx = 7 * vp.scale;
@@ -449,12 +497,15 @@ export class PdfViewer {
       stampPx = 10.5 * vp.scale;
     } else if (this.nikkudSizeMode === 'lg') {
       stampPx = 15 * vp.scale;
+    } else if (letterBox) {
+      // Auto-size directly to the clicked letter's typographic body height
+      stampPx = clamp(letterBox.bodyH * 0.44, 6.5, 26);
     } else {
-      // Auto-size to the nearest digital text box or scanned printed ink line
-      let matchedH = 0;
+      // Fallback: auto-size to nearest digital text box if user clicked in open margin
       const boxes = await this._getPageTextBoxes(pageNum);
       if (boxes.length > 0) {
         let bestDist = Infinity;
+        let matchedH = 0;
         for (const b of boxes) {
           const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
           const l = Math.min(vr[0], vr[2]);
@@ -470,45 +521,19 @@ export class PdfViewer {
           }
         }
         if (matchedH > 0) {
-          stampPx = clamp(matchedH * 0.44, 7, 28);
+          stampPx = clamp(matchedH * 0.44, 6.5, 26);
         }
-      }
-      if (!matchedH) {
-        try {
-          const slot = this.slots[pageNum - 1];
-          const canvas = slot && slot.querySelector('canvas');
-          if (canvas && canvas.width > 0 && canvas.height > 0) {
-            const scaleX = canvas.width / Math.max(1, vp.width);
-            const scaleY = canvas.height / Math.max(1, vp.height);
-            const cropX = Math.max(0, Math.floor((vx - 22) * scaleX));
-            const cropY = Math.max(0, Math.floor((vy - 28) * scaleY));
-            const cropR = Math.min(canvas.width, Math.ceil((vx + 22) * scaleX));
-            const cropB = Math.min(canvas.height, Math.ceil((vy + 14) * scaleY));
-            const cropW = cropR - cropX;
-            const cropH = cropB - cropY;
-            if (cropW > 2 && cropH > 2) {
-              const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              const imgData = ctx.getImageData(cropX, cropY, cropW, cropH);
-              const bandPx = estimateInkLineHeightFromPixels({
-                pixels: imgData.data,
-                width: cropW,
-                height: cropH,
-                scaleY,
-              });
-              if (bandPx > 0) {
-                stampPx = clamp((bandPx / scaleY) * 0.46, 7, 28);
-              }
-            }
-          }
-        } catch {}
       }
     }
 
+    const anchor = letterBox
+      ? computeNikkudAnchor(this.nikkudMark, letterBox, stampPx)
+      : { cx: vx, cy: vy };
     const half = stampPx / 2;
-    const l = clamp(vx - half, 0, vp.width);
-    const t = clamp(vy - half, 0, vp.height);
-    const r = clamp(vx + half, 0, vp.width);
-    const b = clamp(vy + half, 0, vp.height);
+    const l = clamp(anchor.cx - half, 0, vp.width);
+    const t = clamp(anchor.cy - half, 0, vp.height);
+    const r = clamp(anchor.cx + half, 0, vp.width);
+    const b = clamp(anchor.cy + half, 0, vp.height);
     const p1 = vp.convertToPdfPoint(l, t);
     const p2 = vp.convertToPdfPoint(r, b);
     const pdfRect = [
@@ -1004,7 +1029,7 @@ export class PdfViewer {
       const page = await this.pdfDoc.getPage(pageNum);
       if (token !== this.renderToken) return;
       const vp = page.getViewport({ scale: this.zoom, rotation: this.rotation });
-      const dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
+      const dpr = 2; // 2x supersampling keeps small Rashi/Tosafot letters crisp on 1280x800 projectors
 
       const maxDim = 6000;
       const maxPixels = 20000000;

@@ -5,6 +5,8 @@ import {
   selectWholeWordRects,
   snapScannedSelectionFromPixels,
   estimateInkLineHeightFromPixels,
+  findLetterBoxAtPixel,
+  computeNikkudAnchor,
 } from '../renderer/highlight-snap.js';
 
 // 1. Multi-word LTR item splitting
@@ -146,6 +148,43 @@ import {
   const hMed = estimateInkLineHeightFromPixels(makeCrop(12, 33));   // 22px tall
   assert.strictEqual(hSmall, 12, `expected 12px small band, got ${hSmall}`);
   assert.strictEqual(hMed, 22, `expected 22px medium band, got ${hMed}`);
+}
+
+// 7. Letter detection & exact typographic Nikkud anchoring
+{
+  const w = 72;
+  const h = 68;
+  const px = new Uint8ClampedArray(w * h * 4);
+  px.fill(255);
+  // Synthetic Hebrew letter: x=26..44, y=20..41 (19px wide, 22px tall)
+  for (let y = 20; y <= 41; y++) {
+    for (let x = 26; x <= 44; x++) {
+      const idx = (y * w + x) * 4;
+      px[idx] = 0;
+      px[idx + 1] = 0;
+      px[idx + 2] = 0;
+    }
+  }
+  const box = findLetterBoxAtPixel({ pixels: px, width: w, height: h, clickX: 35, clickY: 30, scaleX: 1, scaleY: 1 });
+  assert.ok(box, 'should detect letter box');
+  assert.strictEqual(box.charL, 26);
+  assert.strictEqual(box.charR, 44);
+  assert.strictEqual(box.bodyTop, 20);
+  assert.strictEqual(box.bodyBot, 41);
+
+  const stamp = 10;
+  const kamatz = computeNikkudAnchor('kamatz', box, stamp);
+  const dagesh = computeNikkudAnchor('dagesh', box, stamp);
+  const cholam = computeNikkudAnchor('cholam', box, stamp);
+  const shin = computeNikkudAnchor('shin', box, stamp);
+  const sin = computeNikkudAnchor('sin', box, stamp);
+
+  assert.strictEqual(kamatz.cx, 35, 'kamatz should be horizontally centered under letter');
+  assert.ok(kamatz.cy > box.bodyBot, 'kamatz must sit below letter baseline');
+  assert.ok(dagesh.cx === 35 && dagesh.cy >= box.bodyTop && dagesh.cy <= box.bodyBot, 'dagesh must sit inside letter body');
+  assert.ok(cholam.cx < box.charL && cholam.cy < box.bodyTop, 'cholam must sit above top-left corner');
+  assert.ok(shin.cy < box.bodyTop && sin.cy < box.bodyTop, 'shin/sin dots must sit above letter');
+  assert.ok(shin.cx > sin.cx, 'shin dot must be right of sin dot');
 }
 
 console.log('HIGHLIGHT SNAP TESTS PASSED!');

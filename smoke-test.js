@@ -455,19 +455,29 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
       const nkProtected = await whiteboardWin.webContents.executeJavaScript(`
         (async () => {
           const afterStamp = window.__wbTest.getState().nikkudCount;
+          const stampEl = document.querySelector('.pdf-nikkud-stamp');
           const stampEls = document.querySelectorAll('.pdf-nikkud-stamp').length;
+          const sr = stampEl ? stampEl.getBoundingClientRect() : null;
           window.__wbTest.action('undo-highlight');
           window.__wbTest.action('clear-highlights');
           await new Promise(r => setTimeout(r, 120));
           const afterUndoClear = window.__wbTest.getState().nikkudCount;
           window.__wbTest.action('toggle-erase-highlight');
           await new Promise(r => setTimeout(r, 80));
-          return { afterStamp, stampEls, afterUndoClear };
+          return {
+            afterStamp,
+            stampEls,
+            afterUndoClear,
+            eraseX: sr ? Math.round(sr.left + sr.width / 2) : null,
+            eraseY: sr ? Math.round(sr.top + sr.height / 2) : null,
+          };
         })();
       `);
-      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: nkSetup.x, y: nkSetup.y });
-      whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
-      whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
+      const eraseX = nkProtected.eraseX !== null ? nkProtected.eraseX : nkSetup.x;
+      const eraseY = nkProtected.eraseY !== null ? nkProtected.eraseY : nkSetup.y;
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: eraseX, y: eraseY });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: eraseX, y: eraseY, button: 'left', clickCount: 1 });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: eraseX, y: eraseY, button: 'left', clickCount: 1 });
       await new Promise((r) => setTimeout(r, 250));
       const nkAfterErase = await whiteboardWin.webContents.executeJavaScript(`
         (() => {
