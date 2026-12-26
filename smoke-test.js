@@ -429,6 +429,67 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         throw new Error('Whiteboard Settings smoke test failed: ' + JSON.stringify(wsRes));
       }
 
+      // Nikkud Stamp smoke test (default black + auto size + protected from Undo/Clear + deletable via Erase/Del)
+      const nkSetup = await whiteboardWin.webContents.executeJavaScript(`
+        (async () => {
+          window.__wbTest.action('toggle-nikkud');
+          await new Promise(r => setTimeout(r, 100));
+          const barVisible = !document.getElementById('nikkud-bar').classList.contains('hidden');
+          const slot = document.querySelector('.pdf-page-slot');
+          const r = slot.getBoundingClientRect();
+          const st = window.__wbTest.getState();
+          return {
+            barVisible,
+            markCount: document.querySelectorAll('.nk-mark-btn').length,
+            defaultColor: st.nikkudColor,
+            defaultSize: st.nikkudSizeMode,
+            x: Math.round(r.left + r.width * 0.5),
+            y: Math.round(r.top + r.height * 0.3),
+          };
+        })();
+      `);
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: nkSetup.x, y: nkSetup.y });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
+      await new Promise((r) => setTimeout(r, 250));
+      const nkProtected = await whiteboardWin.webContents.executeJavaScript(`
+        (async () => {
+          const afterStamp = window.__wbTest.getState().nikkudCount;
+          const stampEls = document.querySelectorAll('.pdf-nikkud-stamp').length;
+          window.__wbTest.action('undo-highlight');
+          window.__wbTest.action('clear-highlights');
+          await new Promise(r => setTimeout(r, 120));
+          const afterUndoClear = window.__wbTest.getState().nikkudCount;
+          window.__wbTest.action('toggle-erase-highlight');
+          await new Promise(r => setTimeout(r, 80));
+          return { afterStamp, stampEls, afterUndoClear };
+        })();
+      `);
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseMove', x: nkSetup.x, y: nkSetup.y });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseDown', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
+      whiteboardWin.webContents.sendInputEvent({ type: 'mouseUp', x: nkSetup.x, y: nkSetup.y, button: 'left', clickCount: 1 });
+      await new Promise((r) => setTimeout(r, 250));
+      const nkAfterErase = await whiteboardWin.webContents.executeJavaScript(`
+        (() => {
+          const count = window.__wbTest.getState().nikkudCount;
+          window.__wbTest.action('toggle-erase-highlight');
+          return count;
+        })();
+      `);
+      console.log('Nikkud Stamp Test:', JSON.stringify({ ...nkSetup, ...nkProtected, nkAfterErase }));
+      if (
+        !nkSetup.barVisible ||
+        nkSetup.markCount !== 11 ||
+        nkSetup.defaultColor !== 'black' ||
+        nkSetup.defaultSize !== 'auto' ||
+        nkProtected.afterStamp !== 1 ||
+        nkProtected.stampEls !== 1 ||
+        nkProtected.afterUndoClear !== 1 ||
+        nkAfterErase !== 0
+      ) {
+        throw new Error('Nikkud Stamp smoke test failed');
+      }
+
       // PIN Lock verification + lock.html presence check (no fullscreen window opened during smoke test)
       const lockHtmlExists = fs.existsSync(path.join(RENDERER_DIR, 'lock.html'));
       const wrongPinRes = lockScreen.verifyPin('0000');

@@ -1,5 +1,64 @@
 import * as pdfjsLib from 'app://local/vendor/pdfjs/legacy/build/pdf.mjs';
-import { splitAndMergeWordBoxes, selectWholeWordRects, snapScannedSelectionFromPixels } from './highlight-snap.js';
+import {
+  splitAndMergeWordBoxes,
+  selectWholeWordRects,
+  snapScannedSelectionFromPixels,
+  estimateInkLineHeightFromPixels,
+} from './highlight-snap.js';
+
+export const NIKKUD_COLORS = {
+  black: '#000000',
+  red: '#dc2626',
+  blue: '#2563eb',
+};
+
+export const NIKKUD_MARKS = [
+  { id: 'kamatz', name: 'קמץ', preview: 'אָ' },
+  { id: 'patach', name: 'פתח', preview: 'אַ' },
+  { id: 'tzere', name: 'צירי', preview: 'אֵ' },
+  { id: 'segol', name: 'סגול', preview: 'אֶ' },
+  { id: 'chirik', name: 'חיריק', preview: 'אִ' },
+  { id: 'cholam', name: 'חולם', preview: 'אֹ' },
+  { id: 'kubutz', name: 'קובוץ', preview: 'אֻ' },
+  { id: 'shva', name: 'שוא', preview: 'אְ' },
+  { id: 'dagesh', name: 'דגש', preview: 'אּ' },
+  { id: 'shin', name: 'שׁ ימין', preview: 'שׁ' },
+  { id: 'sin', name: 'שׂ שמאל', preview: 'שׂ' },
+];
+
+export function nikkudSvgMarkup(markId, color = '#000000') {
+  const c = color || '#000000';
+  let shape = '';
+  switch (markId) {
+    case 'kamatz':
+      shape = `<rect x="3" y="6" width="18" height="4.2" rx="1.2" fill="${c}"/><rect x="9.9" y="9" width="4.2" height="9.5" rx="1.2" fill="${c}"/>`;
+      break;
+    case 'patach':
+      shape = `<rect x="2.5" y="9.5" width="19" height="4.8" rx="1.4" fill="${c}"/>`;
+      break;
+    case 'tzere':
+      shape = `<circle cx="7.5" cy="12" r="3.4" fill="${c}"/><circle cx="16.5" cy="12" r="3.4" fill="${c}"/>`;
+      break;
+    case 'segol':
+      shape = `<circle cx="7" cy="8.5" r="3.1" fill="${c}"/><circle cx="17" cy="8.5" r="3.1" fill="${c}"/><circle cx="12" cy="16.5" r="3.1" fill="${c}"/>`;
+      break;
+    case 'shva':
+      shape = `<circle cx="12" cy="7.5" r="3.1" fill="${c}"/><circle cx="12" cy="16.5" r="3.1" fill="${c}"/>`;
+      break;
+    case 'kubutz':
+      shape = `<circle cx="6.5" cy="6.5" r="2.9" fill="${c}"/><circle cx="12" cy="12" r="2.9" fill="${c}"/><circle cx="17.5" cy="17.5" r="2.9" fill="${c}"/>`;
+      break;
+    case 'cholam':
+    case 'chirik':
+    case 'dagesh':
+    case 'shin':
+    case 'sin':
+    default:
+      shape = `<circle cx="12" cy="12" r="4.2" fill="${c}"/>`;
+      break;
+  }
+  return `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${shape}</svg>`;
+}
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'app://local/vendor/pdfjs/legacy/build/pdf.worker.mjs';
 
@@ -63,8 +122,11 @@ export class PdfViewer {
     this.rendered = new Set();
     this.filePath = null;
     this.highlightMode = false;
-    this.highlightTool = null; // null | 'text' | 'box'
+    this.highlightTool = null; // null | 'text' | 'box' | 'erase' | 'nikkud'
     this.highlightColor = 'yellow';
+    this.nikkudMark = 'kamatz';
+    this.nikkudColor = 'black';
+    this.nikkudSizeMode = 'auto'; // 'auto' | 'sm' | 'md' | 'lg'
     this.inkDarkness = 35;
     this.highlights = [];
     this.nextHighlightId = 1;
@@ -116,6 +178,10 @@ export class PdfViewer {
 
       if (this.highlightTool === 'erase') {
         this._eraseHighlightAt(pageNum, startX, startY);
+        return;
+      }
+      if (this.highlightTool === 'nikkud') {
+        this._placeNikkudAt(pageNum, startX, startY);
         return;
       }
 
@@ -366,13 +432,112 @@ export class PdfViewer {
     this.onChange(this.getState());
   }
 
+  async _placeNikkudAt(pageNum, vx, vy) {
+    if (!this.pdfDoc) return;
+    let vp = this.pageViewports.get(pageNum);
+    if (!vp) {
+      const page = await this.pdfDoc.getPage(pageNum);
+      vp = page.getViewport({ scale: this.zoom, rotation: this.rotation });
+      this.pageViewports.set(pageNum, vp);
+    }
+
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    let stampPx = 10.5 * vp.scale;
+    if (this.nikkudSizeMode === 'sm') {
+      stampPx = 7 * vp.scale;
+    } else if (this.nikkudSizeMode === 'md') {
+      stampPx = 10.5 * vp.scale;
+    } else if (this.nikkudSizeMode === 'lg') {
+      stampPx = 15 * vp.scale;
+    } else {
+      // Auto-size to the nearest digital text box or scanned printed ink line
+      let matchedH = 0;
+      const boxes = await this._getPageTextBoxes(pageNum);
+      if (boxes.length > 0) {
+        let bestDist = Infinity;
+        for (const b of boxes) {
+          const vr = vp.convertToViewportRectangle([b.x1, b.y1, b.x2, b.y2]);
+          const l = Math.min(vr[0], vr[2]);
+          const r = Math.max(vr[0], vr[2]);
+          const t = Math.min(vr[1], vr[3]);
+          const bot = Math.max(vr[1], vr[3]);
+          const dx = vx < l ? l - vx : vx > r ? vx - r : 0;
+          const dy = vy < t ? t - vy : vy > bot ? vy - bot : 0;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 45 && dist < bestDist) {
+            bestDist = dist;
+            matchedH = bot - t;
+          }
+        }
+        if (matchedH > 0) {
+          stampPx = clamp(matchedH * 0.44, 7, 28);
+        }
+      }
+      if (!matchedH) {
+        try {
+          const slot = this.slots[pageNum - 1];
+          const canvas = slot && slot.querySelector('canvas');
+          if (canvas && canvas.width > 0 && canvas.height > 0) {
+            const scaleX = canvas.width / Math.max(1, vp.width);
+            const scaleY = canvas.height / Math.max(1, vp.height);
+            const cropX = Math.max(0, Math.floor((vx - 22) * scaleX));
+            const cropY = Math.max(0, Math.floor((vy - 28) * scaleY));
+            const cropR = Math.min(canvas.width, Math.ceil((vx + 22) * scaleX));
+            const cropB = Math.min(canvas.height, Math.ceil((vy + 14) * scaleY));
+            const cropW = cropR - cropX;
+            const cropH = cropB - cropY;
+            if (cropW > 2 && cropH > 2) {
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
+              const imgData = ctx.getImageData(cropX, cropY, cropW, cropH);
+              const bandPx = estimateInkLineHeightFromPixels({
+                pixels: imgData.data,
+                width: cropW,
+                height: cropH,
+                scaleY,
+              });
+              if (bandPx > 0) {
+                stampPx = clamp((bandPx / scaleY) * 0.46, 7, 28);
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+
+    const half = stampPx / 2;
+    const l = clamp(vx - half, 0, vp.width);
+    const t = clamp(vy - half, 0, vp.height);
+    const r = clamp(vx + half, 0, vp.width);
+    const b = clamp(vy + half, 0, vp.height);
+    const p1 = vp.convertToPdfPoint(l, t);
+    const p2 = vp.convertToPdfPoint(r, b);
+    const pdfRect = [
+      Math.min(p1[0], p2[0]),
+      Math.min(p1[1], p2[1]),
+      Math.max(p1[0], p2[0]),
+      Math.max(p1[1], p2[1]),
+    ];
+
+    this.highlights.push({
+      id: this.nextHighlightId++,
+      page: pageNum,
+      kind: 'nikkud',
+      mark: this.nikkudMark,
+      color: this.nikkudColor,
+      rects: [pdfRect],
+    });
+    this._renderPageHighlights(pageNum);
+    this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
+    this.onChange(this.getState());
+  }
+
   _eraseHighlightAt(pageNum, cx, cy) {
     const vp = this.pageViewports.get(pageNum);
     if (!vp) return false;
     for (let i = this.highlights.length - 1; i >= 0; i--) {
       const h = this.highlights[i];
       if (h.page !== pageNum) continue;
-      const pad = h.kind === 'box' ? 10 : 4;
+      const pad = h.kind === 'nikkud' ? 14 : h.kind === 'box' ? 10 : 4;
       const hit = h.rects.some((r) => {
         const vr = vp.convertToViewportRectangle(r);
         const l = Math.min(vr[0], vr[2]);
@@ -398,7 +563,8 @@ export class PdfViewer {
       id: h.id,
       page: h.page,
       kind: h.kind || 'text',
-      color: h.color || 'yellow',
+      ...(h.mark ? { mark: h.mark } : {}),
+      color: h.color || (h.kind === 'nikkud' ? 'black' : 'yellow'),
       rects: h.rects.map((r) => [...r]),
     }));
   }
@@ -418,8 +584,37 @@ export class PdfViewer {
     }
     layer.innerHTML = '';
 
+    let nikkudLayer = slot.querySelector('.pdf-nikkud-layer');
+    if (!nikkudLayer) {
+      nikkudLayer = document.createElement('div');
+      nikkudLayer.className = 'pdf-nikkud-layer';
+      const badge = slot.querySelector('.pdf-page-badge');
+      if (badge) slot.insertBefore(nikkudLayer, badge);
+      else slot.appendChild(nikkudLayer);
+    }
+    nikkudLayer.innerHTML = '';
+
     for (const h of this.highlights) {
       if (h.page !== pageNum) continue;
+      if (h.kind === 'nikkud') {
+        const nkColor = NIKKUD_COLORS[h.color] || NIKKUD_COLORS.black;
+        for (const r of h.rects) {
+          const vr = vp.convertToViewportRectangle(r);
+          const l = Math.min(vr[0], vr[2]);
+          const t = Math.min(vr[1], vr[3]);
+          const w = Math.max(6, Math.abs(vr[2] - vr[0]));
+          const hh = Math.max(6, Math.abs(vr[3] - vr[1]));
+          const el = document.createElement('div');
+          el.className = 'pdf-nikkud-stamp';
+          el.style.left = `${l}px`;
+          el.style.top = `${t}px`;
+          el.style.width = `${w}px`;
+          el.style.height = `${hh}px`;
+          el.innerHTML = nikkudSvgMarkup(h.mark, nkColor);
+          nikkudLayer.appendChild(el);
+        }
+        continue;
+      }
       const col = HIGHLIGHT_COLORS[h.color] || HIGHLIGHT_COLORS.yellow;
       const isBox = h.kind === 'box';
       for (const r of h.rects) {
@@ -446,10 +641,29 @@ export class PdfViewer {
   }
 
   setHighlightTool(tool) {
-    this.highlightTool = tool === 'text' || tool === 'box' || tool === 'erase' ? tool : null;
+    this.highlightTool = ['text', 'box', 'erase', 'nikkud'].includes(tool) ? tool : null;
     this.highlightMode = Boolean(this.highlightTool);
     this.scrollEl.classList.toggle('highlight-mode', this.highlightMode);
     this.scrollEl.classList.toggle('erase-mode', this.highlightTool === 'erase');
+    this.scrollEl.classList.toggle('nikkud-mode', this.highlightTool === 'nikkud');
+    this.onChange(this.getState());
+  }
+
+  setNikkudMark(mark) {
+    if (!NIKKUD_MARKS.some((m) => m.id === mark)) return;
+    this.nikkudMark = mark;
+    this.onChange(this.getState());
+  }
+
+  setNikkudColor(colorKey) {
+    if (!NIKKUD_COLORS[colorKey]) return;
+    this.nikkudColor = colorKey;
+    this.onChange(this.getState());
+  }
+
+  setNikkudSizeMode(mode) {
+    if (!['auto', 'sm', 'md', 'lg'].includes(mode)) return;
+    this.nikkudSizeMode = mode;
     this.onChange(this.getState());
   }
 
@@ -504,8 +718,16 @@ export class PdfViewer {
   }
 
   undoHighlight() {
-    if (this.highlights.length === 0) return false;
-    const removed = this.highlights.pop();
+    // Undo only removes highlights/boxes; Nikkud stamps are protected and only removed with Tap-to-Erase (Del)
+    let idx = -1;
+    for (let i = this.highlights.length - 1; i >= 0; i--) {
+      if (this.highlights[i].kind !== 'nikkud') {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -1) return false;
+    const [removed] = this.highlights.splice(idx, 1);
     this._renderPageHighlights(removed.page);
     this.onHighlightsChange(this.filePath, this.getSerializedHighlights());
     this.onChange(this.getState());
@@ -513,10 +735,11 @@ export class PdfViewer {
   }
 
   clearHighlights() {
+    // Clear Page only removes highlights/boxes on the current page; Nikkud stamps stay protected
     if (this.highlights.length === 0) return 0;
     let removedCount = 0;
     this.highlights = this.highlights.filter((h) => {
-      if (h.page === this.currentPage) {
+      if (h.page === this.currentPage && h.kind !== 'nikkud') {
         removedCount++;
         return false;
       }
@@ -574,6 +797,10 @@ export class PdfViewer {
       highlightTool: this.highlightTool,
       highlightColor: this.highlightColor,
       highlightCount: this.highlights.length,
+      nikkudCount: this.highlights.filter((h) => h.kind === 'nikkud').length,
+      nikkudMark: this.nikkudMark,
+      nikkudColor: this.nikkudColor,
+      nikkudSizeMode: this.nikkudSizeMode,
     };
   }
 
@@ -584,13 +811,7 @@ export class PdfViewer {
       currentPage: this.currentPage,
       scrollTop: this.scrollEl.scrollTop,
       scrollLeft: this.scrollEl.scrollLeft,
-      highlights: this.highlights.map((h) => ({
-        id: h.id,
-        page: h.page,
-        kind: h.kind || 'text',
-        color: h.color || 'yellow',
-        rects: h.rects.map((r) => [...r]),
-      })),
+      highlights: this.getSerializedHighlights(),
     };
   }
 
@@ -603,7 +824,8 @@ export class PdfViewer {
         id: h.id,
         page: h.page,
         kind: h.kind || 'text',
-        color: h.color || 'yellow',
+        ...(h.mark ? { mark: h.mark } : {}),
+        color: h.color || (h.kind === 'nikkud' ? 'black' : 'yellow'),
         rects: h.rects.map((r) => [...r]),
       }));
       this.nextHighlightId = this.highlights.reduce((m, h) => Math.max(m, (h.id || 0) + 1), 1);

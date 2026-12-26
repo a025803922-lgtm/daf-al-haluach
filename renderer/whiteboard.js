@@ -1,5 +1,5 @@
 import { createOverlays } from './overlays.js';
-import { PdfViewer, HIGHLIGHT_COLORS, renderPdfThumbnail } from './pdf-viewer.js';
+import { PdfViewer, HIGHLIGHT_COLORS, NIKKUD_MARKS, NIKKUD_COLORS, nikkudSvgMarkup, renderPdfThumbnail } from './pdf-viewer.js';
 import { createSettingsPanel } from './settings-panel.js';
 
 const api = window.classroomAPI;
@@ -31,7 +31,14 @@ const els = {
   pdfHlControls: document.getElementById('pdf-hl-controls'),
   btnHighlight: document.getElementById('btn-highlight'),
   btnBoxHighlight: document.getElementById('btn-box-highlight'),
+  btnNikkud: document.getElementById('btn-nikkud'),
   btnHlErase: document.getElementById('btn-hl-erase'),
+  nikkudBar: document.getElementById('nikkud-bar'),
+  nikkudMarksRow: document.getElementById('nikkud-marks-row'),
+  nikkudSizeRow: document.getElementById('nikkud-size-row'),
+  nikkudColorRow: document.getElementById('nikkud-color-row'),
+  btnNikkudClose: document.getElementById('btn-nikkud-close'),
+  cursorNikkudPreview: document.getElementById('cursor-nikkud-preview'),
   btnSpotlight: document.getElementById('btn-spotlight'),
   btnLaser: document.getElementById('btn-laser'),
   btnBlackout: document.getElementById('btn-blackout'),
@@ -1022,6 +1029,7 @@ function openQuickMenu() {
         ...(mode === 'pdf' ? [
           { label: `🖍 ${pdfViewer.highlightTool === 'text' ? t('highlightOn') : t('highlightOff')}`, action: () => toggleHighlightTool('text') },
           { label: `▭ ${pdfViewer.highlightTool === 'box' ? t('boxOn') : t('boxOff')}`, action: () => toggleHighlightTool('box') },
+          { label: `אָ ${pdfViewer.highlightTool === 'nikkud' ? t('nikkudOn') : t('nikkudOff')}`, action: () => toggleHighlightTool('nikkud') },
           { label: `⌫ ${pdfViewer.highlightTool === 'erase' ? t('eraseOn') : t('eraseOff')}`, action: () => toggleHighlightTool('erase') },
           { label: `↶ ${t('undoHighlight')}`, action: () => handleAction('undo-highlight') },
           { label: `✕ ${t('clearHighlights')}`, action: () => handleAction('clear-highlights') },
@@ -1105,6 +1113,7 @@ function syncHighlightUI() {
 
   els.btnHighlight?.classList.toggle('active', tool === 'text');
   els.btnBoxHighlight?.classList.toggle('active', tool === 'box');
+  els.btnNikkud?.classList.toggle('active', tool === 'nikkud');
   els.btnHlErase?.classList.toggle('active', tool === 'erase');
   els.btnSpotlight?.classList.toggle('active', overlays.spotlightOn);
   els.btnLaser?.classList.toggle('active', overlays.laserOn);
@@ -1112,8 +1121,35 @@ function syncHighlightUI() {
   els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
     sw.classList.toggle('active', sw.dataset.hlColor === colKey);
   });
+  const showNikkud = mode === 'pdf' && tool === 'nikkud';
+  els.nikkudBar?.classList.toggle('hidden', !showNikkud);
+  if (els.nikkudMarksRow) {
+    els.nikkudMarksRow.querySelectorAll('[data-nk-mark]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.nkMark === pdfViewer.nikkudMark);
+    });
+  }
+  if (els.nikkudSizeRow) {
+    els.nikkudSizeRow.querySelectorAll('[data-nk-size]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.nkSize === pdfViewer.nikkudSizeMode);
+    });
+  }
+  if (els.nikkudColorRow) {
+    els.nikkudColorRow.querySelectorAll('[data-nk-color]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.nkColor === pdfViewer.nikkudColor);
+    });
+  }
   els.cursor.classList.toggle('highlight-active', mode === 'pdf' && (tool === 'text' || tool === 'box'));
   els.cursor.classList.toggle('cursor-erase', mode === 'pdf' && tool === 'erase');
+  els.cursor.classList.toggle('cursor-nikkud', showNikkud);
+  if (els.cursorNikkudPreview) {
+    els.cursorNikkudPreview.classList.toggle('hidden', !showNikkud);
+    if (showNikkud) {
+      els.cursorNikkudPreview.innerHTML = nikkudSvgMarkup(
+        pdfViewer.nikkudMark,
+        NIKKUD_COLORS[pdfViewer.nikkudColor] || NIKKUD_COLORS.black
+      );
+    }
+  }
   els.cursor.classList.toggle('cursor-laser', overlays.laserOn && !(mode === 'pdf' && tool));
 }
 
@@ -1124,6 +1160,7 @@ function toggleHighlightTool(tool) {
   syncHighlightUI();
   if (next === 'text') showToast(t('highlightOnToast'), 1800);
   else if (next === 'box') showToast(t('boxOnToast'), 1800);
+  else if (next === 'nikkud') showToast(t('nikkudOnToast'), 2200);
   else if (next === 'erase') showToast(t('eraseOnToast'), 1800);
   else showToast(t('highlightOffToast'), 1500);
 }
@@ -1243,6 +1280,9 @@ async function handleAction(type, payload = {}) {
     case 'toggle-box-highlight':
       if (mode === 'pdf') toggleHighlightTool('box');
       break;
+    case 'toggle-nikkud':
+      if (mode === 'pdf') toggleHighlightTool('nikkud');
+      break;
     case 'toggle-erase-highlight':
       if (mode === 'pdf') toggleHighlightTool('erase');
       break;
@@ -1344,8 +1384,52 @@ document.getElementById('btn-rotate').addEventListener('click', () => handleActi
 document.getElementById('btn-pure-fs').addEventListener('click', () => setPureFullscreen(true));
 els.btnHighlight?.addEventListener('click', () => toggleHighlightTool('text'));
 els.btnBoxHighlight?.addEventListener('click', () => toggleHighlightTool('box'));
+els.btnNikkud?.addEventListener('click', () => toggleHighlightTool('nikkud'));
 els.hlColorGrid?.querySelectorAll('[data-hl-color]').forEach((sw) => {
   sw.addEventListener('click', () => setHighlightColor(sw.dataset.hlColor));
+});
+// Build & wire Floating Nikkud Stamp Bar
+if (els.nikkudMarksRow) {
+  for (const m of NIKKUD_MARKS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'nk-mark-btn';
+    b.dataset.nkMark = m.id;
+    const glyph = document.createElement('span');
+    glyph.className = 'nk-glyph';
+    glyph.textContent = m.preview;
+    const name = document.createElement('span');
+    name.className = 'nk-name';
+    name.textContent = m.name;
+    b.appendChild(glyph);
+    b.appendChild(name);
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pdfViewer.setNikkudMark(m.id);
+      syncHighlightUI();
+    });
+    els.nikkudMarksRow.appendChild(b);
+  }
+}
+els.nikkudBar?.addEventListener('pointerdown', (e) => e.stopPropagation());
+els.nikkudSizeRow?.querySelectorAll('[data-nk-size]').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pdfViewer.setNikkudSizeMode(b.dataset.nkSize);
+    syncHighlightUI();
+  });
+});
+els.nikkudColorRow?.querySelectorAll('[data-nk-color]').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pdfViewer.setNikkudColor(b.dataset.nkColor);
+    syncHighlightUI();
+  });
+});
+els.btnNikkudClose?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  pdfViewer.setHighlightTool(null);
+  syncHighlightUI();
 });
 els.btnHlErase?.addEventListener('click', () => toggleHighlightTool('erase'));
 document.getElementById('btn-hl-undo')?.addEventListener('click', () => handleAction('undo-highlight'));

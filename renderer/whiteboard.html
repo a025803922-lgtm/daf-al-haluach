@@ -128,12 +128,15 @@
     <div class="sb-sep" id="pdf-hl-sep"></div>
 
     <div class="sb-group" id="pdf-hl-controls">
-      <div class="sb-pair">
-        <button id="btn-highlight" class="wb-btn wb-btn-half wb-btn-hl" title="Text Highlighter">
-          <span class="btn-icon">🖍</span><span class="btn-label-sm" data-i18n="hlText">Text</span>
+      <div class="sb-triple">
+        <button id="btn-highlight" class="wb-btn wb-btn-sm wb-btn-hl" title="Text Highlighter">
+          <span class="btn-icon">🖍</span><span class="btn-label-xs" data-i18n="hlText">Text</span>
         </button>
-        <button id="btn-box-highlight" class="wb-btn wb-btn-half wb-btn-hl" title="Box Highlight">
-          <span class="btn-icon">▭</span><span class="btn-label-sm" data-i18n="hlBox">Box</span>
+        <button id="btn-box-highlight" class="wb-btn wb-btn-sm wb-btn-hl" title="Box Highlight">
+          <span class="btn-icon">▭</span><span class="btn-label-xs" data-i18n="hlBox">Box</span>
+        </button>
+        <button id="btn-nikkud" class="wb-btn wb-btn-sm wb-btn-hl" title="Nikkud Stamp">
+          <span class="btn-icon">אָ</span><span class="btn-label-xs" data-i18n="hlNikkud">Nik.</span>
         </button>
       </div>
       <div class="hl-color-grid" id="hl-color-grid">
@@ -238,6 +241,25 @@
     </div>
   </div>
 
+  <!-- Floating Nikkud Stamp Palette Bar -->
+  <div id="nikkud-bar" class="nikkud-bar hidden" dir="rtl">
+    <div id="nikkud-marks-row" class="nk-marks-row"></div>
+    <div class="nk-sep"></div>
+    <div id="nikkud-size-row" class="nk-size-row">
+      <button type="button" class="nk-size-btn active" data-nk-size="auto" data-i18n="nikkudAuto">Auto</button>
+      <button type="button" class="nk-size-btn" data-nk-size="sm">S</button>
+      <button type="button" class="nk-size-btn" data-nk-size="md">M</button>
+      <button type="button" class="nk-size-btn" data-nk-size="lg">L</button>
+    </div>
+    <div class="nk-sep"></div>
+    <div id="nikkud-color-row" class="nk-color-row">
+      <button type="button" class="nk-color-dot active" data-nk-color="black" style="background:#000000" title="Black"></button>
+      <button type="button" class="nk-color-dot" data-nk-color="red" style="background:#dc2626" title="Red"></button>
+      <button type="button" class="nk-color-dot" data-nk-color="blue" style="background:#2563eb" title="Blue"></button>
+    </div>
+    <button type="button" id="btn-nikkud-close" class="nk-close-btn" title="Close">✕</button>
+  </div>
+
   <!-- Freeze Screen Indicator Pill -->
   <div id="freeze-pill" class="freeze-pill hidden" data-i18n="frozenBadge">❄ FROZEN</div>
 
@@ -255,6 +277,7 @@
       <path d="M5 3 L32 18 L19 21 L14 34 Z" fill="#ffffff" stroke="#38bdf8" stroke-width="1.2"
         stroke-linejoin="round" />
     </svg>
+    <div id="cursor-nikkud-preview" class="cursor-nikkud-preview hidden"></div>
   </div>
 
   <script src="i18n.js"></script>

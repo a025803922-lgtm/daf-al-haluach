@@ -4,6 +4,7 @@ import {
   splitAndMergeWordBoxes,
   selectWholeWordRects,
   snapScannedSelectionFromPixels,
+  estimateInkLineHeightFromPixels,
 } from '../renderer/highlight-snap.js';
 
 // 1. Multi-word LTR item splitting
@@ -122,6 +123,29 @@ import {
   assert.strictEqual(snapped.length, 1, 'should detect 1 text line');
   assert.ok(snapped[0].l <= 56 && snapped[0].l >= 48, `left edge should snap to start of word 2 (got ${snapped[0].l})`);
   assert.ok(snapped[0].r >= 126 && snapped[0].r <= 134, `right edge should snap to end of word 2 (got ${snapped[0].r})`);
+}
+
+// 6. Local ink line height estimation for Nikkud auto-size on scanned pages
+{
+  const makeCrop = (bandTop, bandBottom) => {
+    const w = 44;
+    const h = 44;
+    const px = new Uint8ClampedArray(w * h * 4);
+    px.fill(255);
+    for (let y = bandTop; y <= bandBottom; y++) {
+      for (let x = 8; x <= 34; x++) {
+        const idx = (y * w + x) * 4;
+        px[idx] = 0;
+        px[idx + 1] = 0;
+        px[idx + 2] = 0;
+      }
+    }
+    return { pixels: px, width: w, height: h, scaleY: 1 };
+  };
+  const hSmall = estimateInkLineHeightFromPixels(makeCrop(18, 29)); // 12px tall
+  const hMed = estimateInkLineHeightFromPixels(makeCrop(12, 33));   // 22px tall
+  assert.strictEqual(hSmall, 12, `expected 12px small band, got ${hSmall}`);
+  assert.strictEqual(hMed, 22, `expected 22px medium band, got ${hMed}`);
 }
 
 console.log('HIGHLIGHT SNAP TESTS PASSED!');

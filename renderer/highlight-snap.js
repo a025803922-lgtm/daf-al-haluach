@@ -385,3 +385,56 @@ export function snapScannedSelectionFromPixels({
 
   return results;
 }
+
+/**
+ * Estimate the height (in canvas pixels) of the nearest printed text line
+ * inside a small crop around/above a Nikkud click on a scanned PDF page.
+ */
+export function estimateInkLineHeightFromPixels({ pixels, width, height, scaleY = 1 }) {
+  if (!pixels || width <= 0 || height <= 0) return 0;
+  const rowHasInk = new Uint8Array(height);
+  for (let y = 0; y < height; y++) {
+    let count = 0;
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      if ((pixels[idx] * 3 + pixels[idx + 1] * 6 + pixels[idx + 2]) / 10 < 185) {
+        count++;
+      }
+    }
+    if (count >= 2) rowHasInk[y] = 1;
+  }
+
+  const maxGap = Math.max(2, Math.round(scaleY * 2));
+  const minH = Math.max(5, Math.round(scaleY * 5));
+  const bands = [];
+  let inRun = false;
+  let rStart = 0;
+  let rLast = 0;
+  for (let y = 0; y < height; y++) {
+    if (rowHasInk[y]) {
+      if (!inRun) {
+        inRun = true;
+        rStart = y;
+      }
+      rLast = y;
+    } else if (inRun && y - rLast > maxGap) {
+      if (rLast - rStart + 1 >= minH) bands.push([rStart, rLast]);
+      inRun = false;
+    }
+  }
+  if (inRun && rLast - rStart + 1 >= minH) bands.push([rStart, rLast]);
+  if (bands.length === 0) return 0;
+
+  const targetY = height * 0.55;
+  let best = bands[0];
+  let bestDist = Infinity;
+  for (const b of bands) {
+    const mid = (b[0] + b[1]) / 2;
+    const dist = Math.abs(mid - targetY);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = b;
+    }
+  }
+  return best[1] - best[0] + 1;
+}

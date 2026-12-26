@@ -319,6 +319,14 @@ body.theme-light .hl-swatch.active {
   text-align: center;
 }
 
+.btn-label-xs {
+  font-size: 11px;
+  font-weight: 800;
+  color: inherit;
+  text-align: center;
+  line-height: 1;
+}
+
 .viewer-filename {
   font-size: 13px;
   font-weight: 700;
@@ -767,6 +775,27 @@ body.theme-light .viewer-view {
   pointer-events: none;
   mix-blend-mode: multiply;
   z-index: 2;
+}
+
+.pdf-nikkud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.pdf-nikkud-stamp {
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pdf-nikkud-stamp svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .pdf-hl-rect {
@@ -1559,6 +1588,170 @@ body.pure-fullscreen .spotlight-overlay {
 
 .pdf-scroll.erase-mode .pdf-hl-rect {
   cursor: none;
+}
+
+/* Floating Nikkud Stamp Palette Bar */
+.nikkud-bar {
+  position: fixed;
+  left: 12px;
+  right: calc(var(--sidebar-w) + 12px);
+  bottom: 12px;
+  z-index: 50;
+  background: rgba(11, 18, 36, 0.97);
+  border: 2px solid #38bdf8;
+  border-radius: 16px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+
+body.pure-fullscreen .nikkud-bar {
+  right: 12px;
+}
+
+.nk-marks-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nk-mark-btn {
+  min-width: 54px;
+  height: 54px;
+  padding: 2px 4px;
+  border-radius: 10px;
+  border: 2px solid #475569;
+  background: #172338;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: none;
+}
+
+.nk-mark-btn:hover {
+  border-color: #38bdf8;
+}
+
+.nk-mark-btn.active {
+  background: #0284c7;
+  border-color: #7dd3fc;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.4);
+}
+
+.nk-glyph {
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.nk-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.nk-sep {
+  width: 2px;
+  height: 38px;
+  background: #334155;
+  flex-shrink: 0;
+}
+
+.nk-size-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nk-size-btn {
+  min-width: 36px;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 2px solid #475569;
+  background: #172338;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: none;
+}
+
+.nk-size-btn.active {
+  background: #0284c7;
+  border-color: #7dd3fc;
+}
+
+.nk-color-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nk-color-dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #64748b;
+  padding: 0;
+  cursor: none;
+}
+
+.nk-color-dot.active {
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 2px #38bdf8;
+  transform: scale(1.1);
+}
+
+.nk-close-btn {
+  width: 38px;
+  height: 40px;
+  border-radius: 10px;
+  border: 2px solid #64748b;
+  background: #334155;
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: 800;
+  cursor: none;
+}
+
+.nk-close-btn:hover {
+  background: #e11d48;
+  border-color: #fda4af;
+}
+
+.whiteboard-cursor.cursor-nikkud svg {
+  opacity: 0.35;
+}
+
+.cursor-nikkud-preview {
+  position: absolute;
+  left: -9px;
+  top: -11px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  border: 2px solid #38bdf8;
+  padding: 2px;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.cursor-nikkud-preview svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 1 !important;
 }
 
 /* Custom large scrollbars */
