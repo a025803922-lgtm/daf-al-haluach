@@ -10,6 +10,7 @@ function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disable
   let restartTimer = null;
   let lastStartAt = 0;
   let backoffMs = 1000;
+  let lastSentConfigJson = '';
 
   function send(obj) {
     if (proc && !proc.killed && proc.stdin.writable) {
@@ -19,10 +20,10 @@ function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disable
     }
   }
 
-  function syncConfig() {
+  function syncConfig(force = false) {
     const config = getConfig();
     const captureKeyMode = getCaptureKeyMode();
-    send({
+    const payload = {
       cmd: 'config',
       vidPid: config.airmouse.vidPid || '',
       width: config.projector.width,
@@ -30,12 +31,17 @@ function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disable
       sensitivity: Number(config.airmouse.sensitivity) || 1.35,
       isolate: Boolean(config.airmouse.isolate && !captureKeyMode),
       captureAny: Boolean(captureKeyMode),
-    });
+    };
+    const json = JSON.stringify(payload);
+    if (!force && json === lastSentConfigJson) return;
+    lastSentConfigJson = json;
+    send(payload);
   }
 
   function start() {
     if (disabled) return;
     stopping = false;
+    lastSentConfigJson = '';
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;

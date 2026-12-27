@@ -490,8 +490,6 @@ namespace AirMouseBridge
             }
             else if (m.Msg == Native.WM_INPUT_DEVICE_CHANGE)
             {
-                _deviceNames.Clear();
-                RefreshDeviceList();
                 if (_devChangeTimer != null)
                 {
                     _devChangeTimer.Stop();
@@ -810,7 +808,16 @@ namespace AirMouseBridge
             if (json.Contains("\"config\""))
             {
                 string vp;
-                if (TryGetString(json, "vidPid", out vp)) _targetVidPid = vp.ToUpperInvariant();
+                bool vidChanged = false;
+                if (TryGetString(json, "vidPid", out vp))
+                {
+                    string nextVp = vp.ToUpperInvariant();
+                    if (!string.Equals(nextVp, _targetVidPid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _targetVidPid = nextVp;
+                        vidChanged = true;
+                    }
+                }
                 double w, h, sens;
                 if (TryGetNumber(json, "width", out w) && w >= 320) _width = (int)w;
                 if (TryGetNumber(json, "height", out h) && h >= 240) _height = (int)h;
@@ -827,7 +834,10 @@ namespace AirMouseBridge
                 EmitJson(string.Format(
                     "{{\"type\":\"config_ack\",\"vidPid\":\"{0}\",\"isolate\":{1},\"sensitivity\":{2}}}",
                     JsonEsc(_targetVidPid), _isolate ? "true" : "false", _sensitivity.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-                try { BeginInvoke(new Action(() => { RefreshDeviceList(); CheckTargetPresence(true); })); } catch { }
+                if (vidChanged)
+                {
+                    try { BeginInvoke(new Action(() => { RefreshDeviceList(); CheckTargetPresence(false); })); } catch { }
+                }
             }
         }
 

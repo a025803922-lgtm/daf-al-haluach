@@ -1181,10 +1181,10 @@ export class PdfViewer {
       const page = await this.pdfDoc.getPage(pageNum);
       if (token !== this.renderToken) return;
       const vp = page.getViewport({ scale: this.zoom, rotation: this.rotation });
-      const dpr = 2; // 2x supersampling keeps small Rashi/Tosafot letters crisp on 1280x800 projectors
+      const dpr = this.zoom <= 1.25 ? 2 : this.zoom <= 1.75 ? 1.5 : 1.0;
 
-      const maxDim = 6000;
-      const maxPixels = 20000000;
+      const maxDim = 3200;
+      const maxPixels = 6000000;
       const dimCap = maxDim / Math.max(1, vp.width, vp.height);
       const areaCap = Math.sqrt(maxPixels / Math.max(1, vp.width * vp.height));
       const renderScale = Math.max(0.25, Math.min(dpr, dimCap, areaCap));

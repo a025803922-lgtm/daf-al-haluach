@@ -162,6 +162,8 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
       if (msg.button === 'left' && Date.now() < airMousePenSuppressUntil) {
         return; // Suppress synthetic click emitted by presenter Ctrl+P/Ctrl+U pen button
       }
+      const hadPendingMove = Boolean(pendingMove);
+      const movedSinceLast = msg.x !== lastCursor.x || msg.y !== lastCursor.y;
       cancelPendingMove();
       lastCursor = { x: msg.x, y: msg.y };
       if (msg.down) {
@@ -174,7 +176,7 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
         });
       }
       if (wb()) {
-        if (msg.down) {
+        if (msg.down || hadPendingMove || movedSinceLast) {
           wb().webContents.sendInputEvent({ type: 'mouseMove', x: msg.x, y: msg.y });
           pushWhiteboardEvent('whiteboard:cursor', lastCursor);
         }

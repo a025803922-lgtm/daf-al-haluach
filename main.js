@@ -104,7 +104,7 @@ const airInput = createAirMouseInput({
   pushWhiteboardEvent,
   pushControlEvent,
   getCaptureKeyMode: () => captureKeyMode,
-  syncBridgeConfig: () => bridge.syncConfig(),
+  syncBridgeConfig: () => bridge.syncConfig(true),
   log: (msg) => { if (streamer) streamer._log(msg); },
 });
 
@@ -261,8 +261,9 @@ function createWhiteboardWindow() {
     const startQ = q;
     let jpg = outImg.toJPEG(q);
     let steppedDown = false;
-    while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 55) {
-      q = Math.max(55, q - 6);
+    while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 38) {
+      const step = jpg.length > MAX_SAFE_JPEG_BYTES * 1.35 ? 14 : 8;
+      q = Math.max(38, q - step);
       jpg = outImg.toJPEG(q);
       steppedDown = true;
     }
@@ -616,7 +617,7 @@ app.whenReady().then(() => {
     }
   });
   powerMonitor.on('unlock-screen', () => {
-    bridge.syncConfig();
+    bridge.syncConfig(true);
     if (streamer) streamer._log('Windows unlocked — AirMouse re-synced');
   });
 
@@ -649,7 +650,7 @@ app.whenReady().then(() => {
     const baseQ = adaptiveQuality !== null
       ? adaptiveQuality
       : Math.max(40, Math.min(100, Number(config.projector.jpegQuality) || 85));
-    const nextQ = Math.max(55, baseQ - 8);
+    const nextQ = Math.max(38, baseQ - 8);
     if (nextQ < baseQ) {
       adaptiveQuality = nextQ;
     }
