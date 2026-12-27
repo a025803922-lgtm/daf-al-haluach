@@ -275,7 +275,7 @@ namespace AirMouseBridge
 
         private void RegisterInputs()
         {
-            Native.RAWINPUTDEVICE[] devices = new Native.RAWINPUTDEVICE[3];
+            Native.RAWINPUTDEVICE[] devices = new Native.RAWINPUTDEVICE[4];
             // Mouse
             devices[0].usUsagePage = 0x01;
             devices[0].usUsage = 0x02;
@@ -286,11 +286,16 @@ namespace AirMouseBridge
             devices[1].usUsage = 0x06;
             devices[1].dwFlags = Native.RIDEV_INPUTSINK | Native.RIDEV_DEVNOTIFY;
             devices[1].hwndTarget = Handle;
-            // Consumer control (Media / Volume keys)
+            // Consumer control (Media / Volume / Power keys)
             devices[2].usUsagePage = 0x0C;
             devices[2].usUsage = 0x01;
             devices[2].dwFlags = Native.RIDEV_INPUTSINK | Native.RIDEV_DEVNOTIFY;
             devices[2].hwndTarget = Handle;
+            // System control (Power / Sleep / Wake HID buttons)
+            devices[3].usUsagePage = 0x01;
+            devices[3].usUsage = 0x80;
+            devices[3].dwFlags = Native.RIDEV_INPUTSINK | Native.RIDEV_DEVNOTIFY;
+            devices[3].hwndTarget = Handle;
 
             Native.RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf(typeof(Native.RAWINPUTDEVICE)));
         }
@@ -658,6 +663,7 @@ namespace AirMouseBridge
                 case 0x224: return "Back";
                 case 0xB5: return "NextTrack";
                 case 0xB6: return "PrevTrack";
+                case 0x30: return "Power";
                 default: return "Usage_" + usage.ToString("X");
             }
         }

@@ -237,7 +237,7 @@ function renderConfig() {
     els.amFsBadge.textContent = `Fullscreen Key: VK ${config.airmouse.fullscreenVKey || 122}`;
   }
   if (els.amWakeEnabled) els.amWakeEnabled.checked = config.airmouse.wakeProjectorEnabled !== false;
-  if (els.amWakeGesture) els.amWakeGesture.value = config.airmouse.wakeGesture || 'double';
+  if (els.amWakeGesture) els.amWakeGesture.value = config.airmouse.wakeGesture || 'both';
   if (els.amWakeBadge) {
     if (Number(config.airmouse.wakeConsumerUsage) > 0) {
       els.amWakeBadge.textContent = `Wake: HID 0x${Number(config.airmouse.wakeConsumerUsage).toString(16).toUpperCase()}`;
@@ -546,7 +546,7 @@ document.getElementById('btn-save-am').addEventListener('click', async () => {
       swapLeftRight: els.amSwapLr.checked,
       extraButtonAction: els.amExtra.value,
       wakeProjectorEnabled: els.amWakeEnabled ? els.amWakeEnabled.checked : true,
-      wakeGesture: els.amWakeGesture ? els.amWakeGesture.value : 'double',
+      wakeGesture: els.amWakeGesture ? els.amWakeGesture.value : 'both',
     },
   });
 });

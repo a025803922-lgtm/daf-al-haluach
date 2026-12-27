@@ -437,6 +437,9 @@ async function sendPjlinkPower({ on, host, password, source = 'UI' } = {}) {
         : `[${source}] PJLink Power ${on ? 'ON' : 'OFF'} failed: ${res.error}`
     );
   }
+  if (res.ok && !on && streamer && streamer.getStatus().connected) {
+    streamer._scheduleReconnect('Projector powered OFF');
+  }
   if (res.ok && on && streamer && config.projector.autoConnect) {
     setTimeout(() => {
       if (streamer && config.projector.autoConnect && !streamer.getStatus().connected) {

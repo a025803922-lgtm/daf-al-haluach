@@ -240,6 +240,16 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
     w4.air.handleBridgeMessage({ type: 'button', button: 'right', down: false, x: 1, y: 1 });
     w4.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 1, y: 1 });
     assert.strictEqual(w4.wakes.length, 1, 'matching captured button must wake');
+
+    // 5. Alternating presenter keys (Shift+F5 then Esc) in default Any Button + 'both' mode must wake
+    const w5 = setup({ wakeProjectorEnabled: true, wakeGesture: 'both' }, { isProjectorConnected: () => false });
+    w5.air.handleBridgeMessage(key(16));  // Shift modifier ignored
+    w5.air.handleBridgeMessage(key(116)); // F5
+    w5.air.handleBridgeMessage({ type: 'key', down: false, vkey: 116, fromAirMouse: true });
+    w5.air.handleBridgeMessage({ type: 'key', down: false, vkey: 16, fromAirMouse: true });
+    assert.strictEqual(w5.wakes.length, 0, 'single Shift+F5 press must not wake');
+    w5.air.handleBridgeMessage(key(27));  // Esc (alternated code from same presenter button)
+    assert.strictEqual(w5.wakes.length, 1, 'alternating presenter keys within window must wake in Any Button mode');
   }
 
   // Fullscreen button: single press toggles fullscreen; double press toggles projector Blank Screen

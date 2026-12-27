@@ -31,7 +31,7 @@ const DEFAULT_CONFIG = {
     fullscreenVKey: 122, // F11
     fullscreenConsumerUsage: 0,
     wakeProjectorEnabled: true,
-    wakeGesture: 'double', // 'double' | 'long' | 'both'
+    wakeGesture: 'both', // 'double' | 'long' | 'both'
     wakeButton: '',
     wakeVKey: 0,
     wakeConsumerUsage: 0,

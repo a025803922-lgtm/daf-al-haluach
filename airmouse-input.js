@@ -17,9 +17,10 @@ function createAirMouseInput({
   onToggleBlank = () => {},
   wakeCooldownMs = 15000,
   wakeLongMs = 900,
-  wakeDoubleMs = 700,
+  wakeDoubleMs = 900,
   fsDoubleMs = 380,
 }) {
+  const MODIFIER_VKS = new Set([16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165]);
   let lastCursor = { x: 640, y: 400 };
   let airMouseDevices = [];
   let lastZoomAt = 0;
@@ -59,14 +60,24 @@ function createAirMouseInput({
     wakeLongId = '';
   }
 
+  function hasCustomWakeTarget() {
+    const am = getConfig()?.airmouse || {};
+    return Boolean(
+      String(am.wakeButton || '').trim() ||
+      Number(am.wakeVKey) > 0 ||
+      Number(am.wakeConsumerUsage) > 0
+    );
+  }
+
   function matchesWakeTarget(sig) {
     const am = getConfig()?.airmouse || {};
     if (am.wakeProjectorEnabled === false) return false;
     if (isProjectorConnected()) return false;
-    const customBtn = String(am.wakeButton || '').trim();
-    const customVk = Number(am.wakeVKey) || 0;
-    const customUsage = Number(am.wakeConsumerUsage) || 0;
-    if (customBtn || customVk > 0 || customUsage > 0) {
+    if (sig.kind === 'key' && MODIFIER_VKS.has(Number(sig.code))) return false;
+    if (hasCustomWakeTarget()) {
+      const customBtn = String(am.wakeButton || '').trim();
+      const customVk = Number(am.wakeVKey) || 0;
+      const customUsage = Number(am.wakeConsumerUsage) || 0;
       if (sig.kind === 'button') return Boolean(customBtn && sig.code === customBtn);
       if (sig.kind === 'key') return Boolean(customVk > 0 && Number(sig.code) === customVk);
       if (sig.kind === 'consumer') return Boolean(customUsage > 0 && Number(sig.code) === customUsage);
@@ -90,12 +101,15 @@ function createAirMouseInput({
   function handleWakeDown(sig, label) {
     if (!matchesWakeTarget(sig)) return;
     const am = getConfig()?.airmouse || {};
-    const gesture = am.wakeGesture || 'double';
+    const gesture = am.wakeGesture || 'both';
     const id = `${sig.kind}:${sig.code}`;
     const now = Date.now();
 
     if (gesture === 'double' || gesture === 'both') {
-      if (lastWakeTapId === id && now - lastWakeTapAt <= wakeDoubleMs) {
+      const matchedTap = hasCustomWakeTarget()
+        ? lastWakeTapId === id
+        : lastWakeTapAt > 0;
+      if (matchedTap && now - lastWakeTapAt <= wakeDoubleMs) {
         triggerWake(`${label} (double-press)`);
         return;
       }
