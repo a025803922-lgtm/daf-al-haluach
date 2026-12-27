@@ -279,6 +279,20 @@ import {
     const val = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
     assert.ok(val < 1.0, `corner (${x},${y}) must lie strictly inside oval (val=${val.toFixed(3)})`);
   }
+
+  // Single-word check: snug height (no ballooning into neighboring lines) while enclosing all 4 corners
+  const word = { l: 100, t: 100, r: 190, b: 122 };
+  const wordOval = computeShapeRect(word, 'oval', 1000, 1000, 22);
+  const wH = wordOval.b - wordOval.t;
+  assert.ok(wH <= 40, `single-word oval height should stay snug (<=40), got ${wH.toFixed(1)}`);
+  const wcx = (wordOval.l + wordOval.r) / 2;
+  const wcy = (wordOval.t + wordOval.b) / 2;
+  const wrx = (wordOval.r - wordOval.l) / 2;
+  const wry = (wordOval.b - wordOval.t) / 2;
+  for (const [x, y] of [[word.l, word.t], [word.r, word.t], [word.l, word.b], [word.r, word.b]]) {
+    const val = ((x - wcx) / wrx) ** 2 + ((y - wcy) / wry) ** 2;
+    assert.ok(val < 1.0, `single-word corner (${x},${y}) must lie strictly inside oval (val=${val.toFixed(3)})`);
+  }
 }
 
 // 12. Scanned shape bounds snapping ignores asymmetric sloppy drag margin
@@ -321,6 +335,22 @@ import {
   assert.strictEqual(snapped.l - box.l, box.r - snapped.r, 'uniform left/right distance from scanned ink');
   assert.strictEqual(snapped.t - box.t, box.b - snapped.b, 'uniform top/bottom distance from scanned ink');
   assert.strictEqual(snapped.l - box.l, snapped.t - box.t, 'uniform distance on all 4 sides from scanned ink');
+
+  // Grazing check: drag covers Line 1 (25..42) and barely grazes 1px of Line 2 (53..54) -> snaps ONLY to Line 1
+  const singleLine = snapScannedShapeBoundsFromPixels({
+    pixels: px,
+    width,
+    height,
+    dragX1: 58,
+    dragY1: 24,
+    dragX2: 152,
+    dragY2: 54,
+    scaleX: 1,
+    scaleY: 1,
+  });
+  assert.ok(singleLine, 'should detect Line 1');
+  assert.strictEqual(singleLine.t, 25);
+  assert.strictEqual(singleLine.b, 42, `barely-grazed Line 2 must be ignored (got b=${singleLine.b})`);
 }
 
 console.log('HIGHLIGHT SNAP TESTS PASSED!');

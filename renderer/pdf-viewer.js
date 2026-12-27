@@ -67,11 +67,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'app://local/vendor/pdfjs/legacy/build/
 
 export const HIGHLIGHT_COLORS = {
   yellow: { swatch: '#ffe600', fill: '#ffee00', boxFill: 'rgba(255, 238, 0, 0.35)', border: '#f5b800', cursor: '#ffee00', text: '#0f172a' },
-  green:  { swatch: '#00e640', fill: '#4dff6a', boxFill: 'rgba(77, 255, 106, 0.32)', border: '#00c832', cursor: '#4dff6a', text: '#0f172a' },
-  blue:   { swatch: '#00a8ff', fill: '#4dd2ff', boxFill: 'rgba(77, 210, 255, 0.32)', border: '#0088ff', cursor: '#4dd2ff', text: '#0f172a' },
-  pink:   { swatch: '#ff2e7e', fill: '#ff5ca8', boxFill: 'rgba(255, 92, 168, 0.32)', border: '#ff1470', cursor: '#ff5ca8', text: '#ffffff' },
-  orange: { swatch: '#ff7b00', fill: '#ff9e2c', boxFill: 'rgba(255, 158, 44, 0.32)', border: '#ff6600', cursor: '#ff9e2c', text: '#0f172a' },
-  purple: { swatch: '#b84dff', fill: '#c978ff', boxFill: 'rgba(201, 120, 255, 0.32)', border: '#9d2bff', cursor: '#c978ff', text: '#ffffff' },
+  green:  { swatch: '#5cff75', fill: '#7aff8e', boxFill: 'rgba(122, 255, 142, 0.32)', border: '#00d93b', cursor: '#7aff8e', text: '#0f172a' },
+  blue:   { swatch: '#59d8ff', fill: '#7ee4ff', boxFill: 'rgba(126, 228, 255, 0.32)', border: '#00a6ff', cursor: '#7ee4ff', text: '#0f172a' },
+  pink:   { swatch: '#ff75be', fill: '#ff94cc', boxFill: 'rgba(255, 148, 204, 0.32)', border: '#ff3b9a', cursor: '#ff94cc', text: '#0f172a' },
+  orange: { swatch: '#ffaa33', fill: '#ffbe5c', boxFill: 'rgba(255, 190, 92, 0.32)', border: '#ff8000', cursor: '#ffbe5c', text: '#0f172a' },
+  purple: { swatch: '#cf85ff', fill: '#dda3ff', boxFill: 'rgba(221, 163, 255, 0.32)', border: '#b052ff', cursor: '#dda3ff', text: '#0f172a' },
 };
 
 export async function renderPdfThumbnail(arrayBuffer, maxW = 140) {

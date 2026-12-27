@@ -673,13 +673,11 @@ export function computeShapeRect(bounds, shape, vpWidth, vpHeight, avgLineH = 22
     const h = Math.max(10, bounds.b - bounds.t);
     const cx = (bounds.l + bounds.r) / 2;
     const cy = (bounds.t + bounds.b) / 2;
-    const aspect = w / h;
-    const kx = aspect >= 1
-      ? Math.max(1.18, 1.40 - Math.min(aspect - 1, 4) * 0.055)
-      : Math.min(1.75, 1.40 + (1 / aspect - 1) * 0.12);
-    const ky = 1 / Math.sqrt(Math.max(0.20, 0.95 - 1 / (kx * kx)));
-    const rx = (w / 2) * kx + pad;
-    const ry = (h / 2) * ky + pad;
+    const padY = Math.max(4, Math.min(16, Math.round(h * 0.22) + Math.round(pad * 0.4)));
+    const ry = h / 2 + padY;
+    const rem = Math.max(0.28, 0.96 - (h / (2 * ry)) ** 2);
+    const maxRx = w / 2 + Math.max(10, Math.min(36, Math.round(w * 0.22) + pad));
+    const rx = Math.min(maxRx, (w / 2) / Math.sqrt(rem) + 2);
     return {
       l: Math.max(0, cx - rx),
       t: Math.max(0, cy - ry),
@@ -723,19 +721,39 @@ export function snapScannedShapeBoundsFromPixels({
   });
   if (!bands.length) return null;
 
+  // Filter out barely-grazed neighboring lines before taking the union
+  const dragH = Math.max(1, dragY2 - dragY1);
+  let filteredBands = bands.filter((band) => {
+    const bandH = Math.max(1, band.b - band.t);
+    const ov = Math.min(band.b, dragY2) - Math.max(band.t, dragY1);
+    return ov >= Math.min(bandH, dragH) * 0.35;
+  });
+  if (!filteredBands.length) {
+    let best = bands[0];
+    let bestOv = -Infinity;
+    for (const band of bands) {
+      const ov = Math.min(band.b, dragY2) - Math.max(band.t, dragY1);
+      if (ov > bestOv) {
+        bestOv = ov;
+        best = band;
+      }
+    }
+    filteredBands = [best];
+  }
+
   let uL = Infinity;
   let uT = Infinity;
   let uR = -Infinity;
   let uB = -Infinity;
   let sumH = 0;
-  for (const band of bands) {
+  for (const band of filteredBands) {
     uL = Math.min(uL, band.l);
     uT = Math.min(uT, band.t);
     uR = Math.max(uR, band.r);
     uB = Math.max(uB, band.b);
     sumH += band.b - band.t;
   }
-  const avgLineH = sumH / bands.length;
+  const avgLineH = sumH / filteredBands.length;
 
   const x1 = Math.max(0, Math.floor(uL));
   const y1 = Math.max(0, Math.floor(uT));
