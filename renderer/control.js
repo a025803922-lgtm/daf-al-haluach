@@ -5,6 +5,7 @@ const api = window.classroomAPI;
 let config = null;
 let devices = [];
 let capturingFs = false;
+let capturingWake = false;
 let hasUpdateAvailable = false;
 let isFrozen = false;
 const t = (key) => window.dafT(config?.ui?.language === 'he' ? 'he' : 'en', key);
@@ -55,6 +56,11 @@ const els = {
   amExtra: document.getElementById('am-extra'),
   amFsBadge: document.getElementById('am-fs-badge'),
   btnCaptureFs: document.getElementById('btn-capture-fs'),
+  amWakeEnabled: document.getElementById('am-wake-enabled'),
+  amWakeGesture: document.getElementById('am-wake-gesture'),
+  amWakeBadge: document.getElementById('am-wake-badge'),
+  btnCaptureWake: document.getElementById('btn-capture-wake'),
+  btnResetWake: document.getElementById('btn-reset-wake'),
   amEventLog: document.getElementById('am-event-log'),
   uiLang: document.getElementById('ui-lang'),
   btnLangToggle: document.getElementById('btn-lang-toggle'),
@@ -228,6 +234,19 @@ function renderConfig() {
     els.amFsBadge.textContent = `Fullscreen: HID Usage 0x${Number(config.airmouse.fullscreenConsumerUsage).toString(16).toUpperCase()}`;
   } else {
     els.amFsBadge.textContent = `Fullscreen Key: VK ${config.airmouse.fullscreenVKey || 122}`;
+  }
+  if (els.amWakeEnabled) els.amWakeEnabled.checked = config.airmouse.wakeProjectorEnabled !== false;
+  if (els.amWakeGesture) els.amWakeGesture.value = config.airmouse.wakeGesture || 'double';
+  if (els.amWakeBadge) {
+    if (Number(config.airmouse.wakeConsumerUsage) > 0) {
+      els.amWakeBadge.textContent = `Wake: HID 0x${Number(config.airmouse.wakeConsumerUsage).toString(16).toUpperCase()}`;
+    } else if (Number(config.airmouse.wakeVKey) > 0) {
+      els.amWakeBadge.textContent = `Wake Key: VK ${config.airmouse.wakeVKey}`;
+    } else if (config.airmouse.wakeButton) {
+      els.amWakeBadge.textContent = `Wake Button: ${config.airmouse.wakeButton}`;
+    } else {
+      els.amWakeBadge.textContent = t('amWakeAnyBadge');
+    }
   }
 
   els.expTheme.value = config.explorer.theme || 'dark';
@@ -517,6 +536,8 @@ document.getElementById('btn-save-am').addEventListener('click', async () => {
       dpadLeftRight: els.amDpad.value,
       swapLeftRight: els.amSwapLr.checked,
       extraButtonAction: els.amExtra.value,
+      wakeProjectorEnabled: els.amWakeEnabled ? els.amWakeEnabled.checked : true,
+      wakeGesture: els.amWakeGesture ? els.amWakeGesture.value : 'double',
     },
   });
 });
@@ -541,10 +562,38 @@ els.amIsolate.addEventListener('change', async () => {
   config = await api.saveConfig({ airmouse: { isolate: els.amIsolate.checked } });
 });
 
+els.amWakeEnabled?.addEventListener('change', async () => {
+  config = await api.saveConfig({ airmouse: { wakeProjectorEnabled: els.amWakeEnabled.checked } });
+});
+els.amWakeGesture?.addEventListener('change', async () => {
+  config = await api.saveConfig({ airmouse: { wakeGesture: els.amWakeGesture.value } });
+});
+
 els.btnCaptureFs.addEventListener('click', async () => {
   capturingFs = !capturingFs;
-  await api.setAirMouseCaptureMode(capturingFs);
+  if (capturingFs) {
+    capturingWake = false;
+    if (els.btnCaptureWake) els.btnCaptureWake.textContent = t('amWakeCaptureBtn');
+  }
+  await api.setAirMouseCaptureMode(capturingFs || capturingWake);
   els.btnCaptureFs.textContent = capturingFs ? 'Press AirMouse Button Now... (Cancel)' : 'Capture Fullscreen Button';
+});
+
+els.btnCaptureWake?.addEventListener('click', async () => {
+  capturingWake = !capturingWake;
+  if (capturingWake) {
+    capturingFs = false;
+    els.btnCaptureFs.textContent = 'Capture Fullscreen Button';
+  }
+  await api.setAirMouseCaptureMode(capturingFs || capturingWake);
+  els.btnCaptureWake.textContent = capturingWake ? t('amWakeCapturePrompt') : t('amWakeCaptureBtn');
+});
+
+els.btnResetWake?.addEventListener('click', async () => {
+  capturingWake = false;
+  if (els.btnCaptureWake) els.btnCaptureWake.textContent = t('amWakeCaptureBtn');
+  await api.setAirMouseCaptureMode(capturingFs);
+  config = await api.saveConfig({ airmouse: { wakeButton: '', wakeVKey: 0, wakeConsumerUsage: 0 } });
 });
 
 // Folders & Network controls
@@ -770,6 +819,30 @@ api.onAirMouseEvent(async (ev) => {
   if (evLines.length > 20) evLines.shift();
   els.amEventLog.textContent = evLines.join('\n');
   els.amEventLog.scrollTop = els.amEventLog.scrollHeight;
+
+  if (capturingWake) {
+    if (ev.event === 'key' && ev.vkey) {
+      capturingWake = false;
+      await api.setAirMouseCaptureMode(false);
+      if (els.btnCaptureWake) els.btnCaptureWake.textContent = t('amWakeCaptureBtn');
+      config = await api.saveConfig({ airmouse: { wakeVKey: ev.vkey, wakeButton: '', wakeConsumerUsage: 0 } });
+      return;
+    }
+    if (ev.event === 'consumer' && ev.usage) {
+      capturingWake = false;
+      await api.setAirMouseCaptureMode(false);
+      if (els.btnCaptureWake) els.btnCaptureWake.textContent = t('amWakeCaptureBtn');
+      config = await api.saveConfig({ airmouse: { wakeConsumerUsage: ev.usage, wakeButton: '', wakeVKey: 0 } });
+      return;
+    }
+    if (ev.event === 'button' && ev.button) {
+      capturingWake = false;
+      await api.setAirMouseCaptureMode(false);
+      if (els.btnCaptureWake) els.btnCaptureWake.textContent = t('amWakeCaptureBtn');
+      config = await api.saveConfig({ airmouse: { wakeButton: ev.button, wakeVKey: 0, wakeConsumerUsage: 0 } });
+      return;
+    }
+  }
 
   if (capturingFs && ev.event === 'key' && ev.vkey) {
     capturingFs = false;

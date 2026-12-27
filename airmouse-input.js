@@ -4,10 +4,101 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
-function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent, pushControlEvent, getCaptureKeyMode, syncBridgeConfig, log }) {
+function createAirMouseInput({
+  getConfig,
+  getWhiteboardWin,
+  pushWhiteboardEvent,
+  pushControlEvent,
+  getCaptureKeyMode,
+  syncBridgeConfig,
+  log,
+  isProjectorConnected = () => true,
+  onWakeProjector = () => {},
+  wakeCooldownMs = 15000,
+  wakeLongMs = 900,
+  wakeDoubleMs = 700,
+}) {
   let lastCursor = { x: 640, y: 400 };
   let airMouseDevices = [];
   let lastZoomAt = 0;
+  let lastWakeAt = 0;
+  let lastWakeTapId = '';
+  let lastWakeTapAt = 0;
+  let wakeLongTimer = null;
+  let wakeLongId = '';
+  const heldKeys = new Set();
+
+  function clearWakeLong() {
+    if (wakeLongTimer) {
+      clearTimeout(wakeLongTimer);
+      wakeLongTimer = null;
+    }
+    wakeLongId = '';
+  }
+
+  function matchesWakeTarget(sig) {
+    const am = getConfig()?.airmouse || {};
+    if (am.wakeProjectorEnabled === false) return false;
+    if (isProjectorConnected()) return false;
+    const customBtn = String(am.wakeButton || '').trim();
+    const customVk = Number(am.wakeVKey) || 0;
+    const customUsage = Number(am.wakeConsumerUsage) || 0;
+    if (customBtn || customVk > 0 || customUsage > 0) {
+      if (sig.kind === 'button') return Boolean(customBtn && sig.code === customBtn);
+      if (sig.kind === 'key') return Boolean(customVk > 0 && Number(sig.code) === customVk);
+      if (sig.kind === 'consumer') return Boolean(customUsage > 0 && Number(sig.code) === customUsage);
+      return false;
+    }
+    return true;
+  }
+
+  function triggerWake(label) {
+    const now = Date.now();
+    clearWakeLong();
+    lastWakeTapId = '';
+    lastWakeTapAt = 0;
+    if (now - lastWakeAt < wakeCooldownMs) return;
+    lastWakeAt = now;
+    try {
+      onWakeProjector(label);
+    } catch {}
+  }
+
+  function handleWakeDown(sig, label) {
+    if (!matchesWakeTarget(sig)) return;
+    const am = getConfig()?.airmouse || {};
+    const gesture = am.wakeGesture || 'double';
+    const id = `${sig.kind}:${sig.code}`;
+    const now = Date.now();
+
+    if (gesture === 'double' || gesture === 'both') {
+      if (lastWakeTapId === id && now - lastWakeTapAt <= wakeDoubleMs) {
+        triggerWake(`${label} (double-press)`);
+        return;
+      }
+      lastWakeTapId = id;
+      lastWakeTapAt = now;
+    }
+
+    if ((gesture === 'long' || gesture === 'both') && (sig.kind === 'button' || sig.kind === 'key')) {
+      clearWakeLong();
+      wakeLongId = id;
+      wakeLongTimer = setTimeout(() => {
+        wakeLongTimer = null;
+        if (wakeLongId === id && !isProjectorConnected()) {
+          triggerWake(`${label} (long-press)`);
+        }
+      }, wakeLongMs);
+      if (wakeLongTimer.unref) wakeLongTimer.unref();
+    }
+  }
+
+  function handleWakeUp(sig) {
+    const id = `${sig.kind}:${sig.code}`;
+    if (wakeLongId === id) {
+      clearWakeLong();
+    }
+  }
   const wb = () => {
     const w = getWhiteboardWin();
     return w && !w.isDestroyed() ? w : null;
@@ -159,6 +250,10 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
     }
     logAirMouseDebug(msg);
     if (msg.type === 'button') {
+      if (!getCaptureKeyMode()) {
+        if (msg.down) handleWakeDown({ kind: 'button', code: msg.button }, `Button ${msg.button}`);
+        else handleWakeUp({ kind: 'button', code: msg.button });
+      }
       if (msg.button === 'left' && Date.now() < airMousePenSuppressUntil) {
         return; // Suppress synthetic click emitted by presenter Ctrl+P/Ctrl+U pen button
       }
@@ -246,6 +341,10 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
       };
       pushControlEvent('control:airmouse-event', ev);
       if (getCaptureKeyMode()) return;
+      if (msg.fromAirMouse !== false) {
+        const cLabel = msg.name || `HID 0x${Number(msg.usage).toString(16).toUpperCase()}`;
+        handleWakeDown({ kind: 'consumer', code: Number(msg.usage) }, cLabel);
+      }
       if (Number(getConfig().airmouse.fullscreenConsumerUsage) > 0 && Number(msg.usage) === Number(getConfig().airmouse.fullscreenConsumerUsage)) {
         pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
         return;
@@ -267,8 +366,15 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
       }
       return;
     }
-    if (msg.type === 'key' && msg.down) {
+    if (msg.type === 'key') {
       const vk = Number(msg.vkey);
+      if (!msg.down) {
+        heldKeys.delete(vk);
+        handleWakeUp({ kind: 'key', code: vk });
+        return;
+      }
+      const isRepeat = heldKeys.has(vk);
+      heldKeys.add(vk);
       const label = vkeyToLabel(vk);
       pushControlEvent('control:airmouse-event', {
         event: 'key',
@@ -278,6 +384,9 @@ function createAirMouseInput({ getConfig, getWhiteboardWin, pushWhiteboardEvent,
         vidPid: msg.vidPid,
       });
       if (getCaptureKeyMode()) return;
+      if (!isRepeat && (msg.fromAirMouse || vk === 174 || vk === 175)) {
+        handleWakeDown({ kind: 'key', code: vk }, label);
+      }
 
       if (vk === 175) {
         emitZoomDebounced('zoom-in');

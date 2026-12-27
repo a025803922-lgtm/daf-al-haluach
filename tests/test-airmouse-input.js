@@ -8,6 +8,7 @@ function setup(configOverrides = {}, opts = {}) {
   const ctlEvents = [];
   const inputEvents = [];
   const logs = [];
+  const wakes = [];
   const config = {
     airmouse: { swapLeftRight: false, extraButtonAction: 'back', fullscreenVKey: 122, fullscreenConsumerUsage: 0, ...configOverrides },
   };
@@ -22,9 +23,14 @@ function setup(configOverrides = {}, opts = {}) {
     getCaptureKeyMode: () => capture,
     syncBridgeConfig: () => { synced++; },
     log: (m) => logs.push(m),
+    isProjectorConnected: opts.isProjectorConnected || (() => true),
+    onWakeProjector: (label) => wakes.push(label),
+    wakeCooldownMs: opts.wakeCooldownMs !== undefined ? opts.wakeCooldownMs : 15000,
+    wakeLongMs: opts.wakeLongMs !== undefined ? opts.wakeLongMs : 900,
+    wakeDoubleMs: opts.wakeDoubleMs !== undefined ? opts.wakeDoubleMs : 700,
   });
   const actions = () => wbEvents.filter((e) => e[0] === 'whiteboard:airmouse-action').map((e) => e[1].type);
-  return { air, wbEvents, ctlEvents, inputEvents, logs, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
+  return { air, wbEvents, ctlEvents, inputEvents, logs, wakes, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
 }
 
 const key = (vkey, extra = {}) => ({ type: 'key', down: true, vkey, fromAirMouse: true, ...extra });
@@ -185,6 +191,53 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
     { type: 'mouseMove', x: 50, y: 60 },
     { type: 'mouseDown', x: 50, y: 60, button: 'left', clickCount: 1 },
   ]);
+
+  // AirMouse Wake Projector tests (double-press, connected guard, long-press, custom button)
+  {
+    // 1. Double-press wakes when disconnected; cooldown blocks rapid duplicate
+    const w1 = setup({ wakeProjectorEnabled: true, wakeGesture: 'double' }, { isProjectorConnected: () => false, wakeCooldownMs: 5000 });
+    w1.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 10, y: 10 });
+    w1.air.handleBridgeMessage({ type: 'button', button: 'right', down: false, x: 10, y: 10 });
+    assert.strictEqual(w1.wakes.length, 0, 'single press must not wake');
+    w1.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 10, y: 10 });
+    w1.air.handleBridgeMessage({ type: 'button', button: 'right', down: false, x: 10, y: 10 });
+    assert.strictEqual(w1.wakes.length, 1, 'double-press must wake when disconnected');
+    assert.ok(/double-press/i.test(w1.wakes[0]));
+    // Rapid second double-press blocked by cooldown
+    w1.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 10, y: 10 });
+    w1.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 10, y: 10 });
+    assert.strictEqual(w1.wakes.length, 1, 'cooldown must block repeat wake');
+
+    // 2. When projector IS connected, double-press must NOT wake
+    const w2 = setup({ wakeProjectorEnabled: true, wakeGesture: 'double' }, { isProjectorConnected: () => true });
+    w2.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 10, y: 10 });
+    w2.air.handleBridgeMessage({ type: 'button', button: 'right', down: false, x: 10, y: 10 });
+    w2.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 10, y: 10 });
+    assert.strictEqual(w2.wakes.length, 0, 'must not wake when projector is already connected');
+
+    // 3. Long-press triggers when held and cancels cleanly when released early
+    const w3 = setup({ wakeProjectorEnabled: true, wakeGesture: 'long' }, { isProjectorConnected: () => false, wakeLongMs: 60 });
+    w3.air.handleBridgeMessage(key(13));
+    await new Promise((r) => setTimeout(r, 20));
+    w3.air.handleBridgeMessage({ type: 'key', down: false, vkey: 13, fromAirMouse: true });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.strictEqual(w3.wakes.length, 0, 'early release must cancel long-press wake');
+    w3.air.handleBridgeMessage(key(13));
+    await new Promise((r) => setTimeout(r, 95));
+    assert.strictEqual(w3.wakes.length, 1, 'holding key past wakeLongMs must wake');
+    assert.ok(/long-press/i.test(w3.wakes[0]));
+
+    // 4. Custom wake button only reacts to the captured button
+    const w4 = setup({ wakeProjectorEnabled: true, wakeGesture: 'double', wakeButton: 'right' }, { isProjectorConnected: () => false });
+    w4.air.handleBridgeMessage({ type: 'button', button: 'left', down: true, x: 1, y: 1 });
+    w4.air.handleBridgeMessage({ type: 'button', button: 'left', down: false, x: 1, y: 1 });
+    w4.air.handleBridgeMessage({ type: 'button', button: 'left', down: true, x: 1, y: 1 });
+    assert.strictEqual(w4.wakes.length, 0, 'non-matching button must not wake');
+    w4.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 1, y: 1 });
+    w4.air.handleBridgeMessage({ type: 'button', button: 'right', down: false, x: 1, y: 1 });
+    w4.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 1, y: 1 });
+    assert.strictEqual(w4.wakes.length, 1, 'matching captured button must wake');
+  }
 
   console.log('AIRMOUSE INPUT TESTS PASSED!');
 })().catch((err) => {

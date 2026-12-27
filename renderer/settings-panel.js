@@ -401,6 +401,10 @@ export function createSettingsPanel({
       addToggleRow(t('wsKeepAliveLock'), cfg.system?.preventSleep !== false, (val) =>
         savePatch({ system: { preventSleep: val } })
       );
+
+      addToggleRow(t('wsWakeAirMouse'), cfg.airmouse?.wakeProjectorEnabled !== false, (val) =>
+        savePatch({ airmouse: { wakeProjectorEnabled: val } })
+      );
     }
   }
 

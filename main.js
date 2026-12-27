@@ -107,6 +107,8 @@ const airInput = createAirMouseInput({
   getCaptureKeyMode: () => captureKeyMode,
   syncBridgeConfig: () => bridge.syncConfig(true),
   log: (msg) => { if (streamer) streamer._log(msg); },
+  isProjectorConnected: () => Boolean(streamer && streamer.getStatus().connected),
+  onWakeProjector: (label) => sendPjlinkPower({ on: true, source: `AirMouse Wake: ${label}` }),
 });
 
 const bridge = createAirMouseBridge({
@@ -422,6 +424,28 @@ function toggleAirMouseIsolation() {
   pushWhiteboardEvent('whiteboard:config-updated', config);
 }
 
+async function sendPjlinkPower({ on, host, password, source = 'UI' } = {}) {
+  const targetHost = String(host || config.projector.host || '').trim();
+  const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
+  const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
+  const res = await pjlink.setPower({ host: targetHost, port, password: pwd, on: Boolean(on) });
+  if (streamer) {
+    streamer._log(
+      res.ok
+        ? `[${source}] PJLink Power ${on ? 'ON' : 'OFF'} sent to ${targetHost}`
+        : `[${source}] PJLink Power ${on ? 'ON' : 'OFF'} failed: ${res.error}`
+    );
+  }
+  if (res.ok && on && streamer && config.projector.autoConnect) {
+    setTimeout(() => {
+      if (streamer && config.projector.autoConnect && !streamer.getStatus().connected) {
+        streamer.reconnectNow();
+      }
+    }, 6000);
+  }
+  return res;
+}
+
 function registerIPC() {
   registerFileIPC({
     getConfig: () => config,
@@ -538,25 +562,7 @@ function registerIPC() {
     return pjlink.getInfo({ host, port, password });
   });
   ipcMain.handle('projector:pjlinkPower', async (_e, { on, host, password } = {}) => {
-    const targetHost = String(host || config.projector.host || '').trim();
-    const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
-    const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
-    const res = await pjlink.setPower({ host: targetHost, port, password: pwd, on: Boolean(on) });
-    if (streamer) {
-      streamer._log(
-        res.ok
-          ? `PJLink Power ${on ? 'ON' : 'OFF'} sent to ${targetHost}`
-          : `PJLink Power ${on ? 'ON' : 'OFF'} failed: ${res.error}`
-      );
-    }
-    if (res.ok && on && streamer && config.projector.autoConnect) {
-      setTimeout(() => {
-        if (streamer && config.projector.autoConnect && !streamer.getStatus().connected) {
-          streamer.reconnectNow();
-        }
-      }, 6000);
-    }
-    return res;
+    return sendPjlinkPower({ on, host, password, source: 'UI' });
   });
   ipcMain.handle('projector:pjlinkInput', async (_e, { code = '51', host, password } = {}) => {
     const targetHost = String(host || config.projector.host || '').trim();

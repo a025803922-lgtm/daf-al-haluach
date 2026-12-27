@@ -210,6 +210,33 @@
         </div>
 
         <div class="capture-card">
+          <label class="checkbox-row" style="margin-bottom:6px;">
+            <input id="am-wake-enabled" type="checkbox" checked />
+            <div>
+              <strong data-i18n="amWakeTitle">Wake Projector with AirMouse (when OFF)</strong>
+              <div class="small-muted" data-i18n="amWakeSub">When projector is in Standby (disconnected), double-press or hold an AirMouse button to turn it ON via PJLink.</div>
+            </div>
+          </label>
+          <div class="field-grid-2" style="align-items:end;">
+            <div class="field-row">
+              <label data-i18n="amWakeGestureLabel">Wake Trigger</label>
+              <select id="am-wake-gesture">
+                <option value="double" data-i18n="amWakeDouble">Double-Press (Recommended)</option>
+                <option value="long" data-i18n="amWakeLong">Long-Press (Hold ~1s)</option>
+                <option value="both" data-i18n="amWakeBoth">Double-Press or Long-Press</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <span class="badge" id="am-wake-badge" style="text-align:center;">Wake Button: Any AirMouse Button</span>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-capture-wake" class="ctrl-btn ctrl-btn-accent" data-i18n="amWakeCaptureBtn">Capture Wake Button</button>
+            <button id="btn-reset-wake" class="ctrl-btn" data-i18n="amWakeResetBtn">Any Button</button>
+          </div>
+        </div>
+
+        <div class="capture-card">
           <div class="capture-head">
             <strong data-i18n="amTesterTitle">AirMouse Button Tester & Fullscreen Key Capture</strong>
             <span class="badge" id="am-fs-badge">Fullscreen Key: F11 (VK 122)</span>

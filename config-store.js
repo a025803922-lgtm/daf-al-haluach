@@ -30,6 +30,11 @@ const DEFAULT_CONFIG = {
     extraButtonAction: 'back',
     fullscreenVKey: 122, // F11
     fullscreenConsumerUsage: 0,
+    wakeProjectorEnabled: true,
+    wakeGesture: 'double', // 'double' | 'long' | 'both'
+    wakeButton: '',
+    wakeVKey: 0,
+    wakeConsumerUsage: 0,
   },
   explorer: {
     pinnedFolders: [],
