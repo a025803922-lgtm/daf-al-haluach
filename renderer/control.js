@@ -24,6 +24,14 @@ const els = {
   projAuto: document.getElementById('proj-autoconnect'),
   projInkDarkness: document.getElementById('proj-ink-darkness'),
   projInkVal: document.getElementById('proj-ink-val'),
+  projPjlinkPass: document.getElementById('proj-pjlink-pass'),
+  pjlinkStatus: document.getElementById('pjlink-status'),
+  pjlinkMsg: document.getElementById('pjlink-msg'),
+  btnPjOn: document.getElementById('btn-pj-on'),
+  btnPjOff: document.getElementById('btn-pj-off'),
+  btnPjNet: document.getElementById('btn-pj-net'),
+  btnPjStatus: document.getElementById('btn-pj-status'),
+  btnPjWeb: document.getElementById('btn-pj-web'),
   stFrames: document.getElementById('st-frames'),
   stReqs: document.getElementById('st-reqs'),
   stRecon: document.getElementById('st-recon'),
@@ -182,6 +190,7 @@ function applyLanguage() {
   }
   if (els.btnLangToggle) els.btnLangToggle.textContent = t('langToggle');
   if (els.uiLang) els.uiLang.value = lang;
+  if (els.projPjlinkPass) els.projPjlinkPass.placeholder = t('pjPassPlaceholder');
 }
 
 function renderConfig() {
@@ -192,6 +201,7 @@ function renderConfig() {
   els.projQuality.value = String(config.projector.jpegQuality || 85);
   els.projQVal.textContent = String(config.projector.jpegQuality || 85);
   els.projAuto.checked = config.projector.autoConnect !== false;
+  if (els.projPjlinkPass) els.projPjlinkPass.value = config.projector.pjlinkPassword || '';
   const ink = Math.max(0, Math.min(100, Number(config.explorer?.inkDarkness ?? 35)));
   if (els.projInkDarkness) els.projInkDarkness.value = String(ink);
   if (els.projInkVal) els.projInkVal.textContent = `${ink}%`;
@@ -367,11 +377,112 @@ document.getElementById('btn-save-proj').addEventListener('click', async () => {
       height: h,
       jpegQuality: Number(els.projQuality.value),
       autoConnect: els.projAuto.checked,
+      pjlinkPassword: els.projPjlinkPass ? els.projPjlinkPass.value : '',
     },
   });
 });
 document.getElementById('btn-stop-proj').addEventListener('click', () => api.stopProjector());
 document.getElementById('btn-start-proj').addEventListener('click', () => api.startProjector());
+
+// Projector Remote (PJLink & Web Page)
+let pjOffConfirmTimer = null;
+let pjOffArmed = false;
+
+function resetPjOffBtn() {
+  pjOffArmed = false;
+  if (pjOffConfirmTimer) {
+    clearTimeout(pjOffConfirmTimer);
+    pjOffConfirmTimer = null;
+  }
+  const span = els.btnPjOff?.querySelector('[data-i18n="pjPowerOff"]');
+  if (span) span.textContent = t('pjPowerOff');
+}
+
+function getPjlinkCreds() {
+  return {
+    host: els.projHost.value.trim(),
+    password: els.projPjlinkPass ? els.projPjlinkPass.value : '',
+  };
+}
+
+function formatPjlinkStatus(res) {
+  const stateMap = {
+    on: t('pjStateOn'),
+    standby: t('pjStateStandby'),
+    cooling: t('pjStateCooling'),
+    warming: t('pjStateWarming'),
+  };
+  const parts = [stateMap[res.powerState] || res.powerState || 'OK'];
+  if (typeof res.lampHours === 'number') {
+    parts.push(`${res.lampHours.toLocaleString()} ${t('pjHours')}`);
+  }
+  if (res.inputLabel) {
+    parts.push(res.inputLabel);
+  }
+  return parts.join(' · ');
+}
+
+els.projPjlinkPass?.addEventListener('change', async () => {
+  config = await api.saveConfig({ projector: { pjlinkPassword: els.projPjlinkPass.value } });
+});
+
+els.btnPjWeb?.addEventListener('click', async () => {
+  const res = await api.openProjectorWebPage(els.projHost.value.trim());
+  if (els.pjlinkMsg) {
+    els.pjlinkMsg.textContent = res.ok ? res.url : `Error: ${res.error}`;
+  }
+});
+
+els.btnPjStatus?.addEventListener('click', async () => {
+  if (els.pjlinkMsg) els.pjlinkMsg.textContent = t('pjChecking');
+  const res = await api.pjlinkStatus(getPjlinkCreds());
+  if (res.ok) {
+    if (els.pjlinkStatus) els.pjlinkStatus.textContent = formatPjlinkStatus(res);
+    if (els.pjlinkMsg) els.pjlinkMsg.textContent = '';
+  } else {
+    if (els.pjlinkStatus) els.pjlinkStatus.textContent = '—';
+    if (els.pjlinkMsg) els.pjlinkMsg.textContent = res.error || 'Error';
+  }
+});
+
+els.btnPjOn?.addEventListener('click', async () => {
+  resetPjOffBtn();
+  if (els.pjlinkMsg) els.pjlinkMsg.textContent = t('pjChecking');
+  const res = await api.pjlinkPower({ ...getPjlinkCreds(), on: true });
+  if (res.ok) {
+    if (els.pjlinkMsg) els.pjlinkMsg.textContent = t('pjPowerOnSent');
+    if (els.pjlinkStatus) els.pjlinkStatus.textContent = t('pjStateWarming');
+  } else if (els.pjlinkMsg) {
+    els.pjlinkMsg.textContent = res.error || 'Error';
+  }
+});
+
+els.btnPjOff?.addEventListener('click', async () => {
+  if (!pjOffArmed) {
+    pjOffArmed = true;
+    const span = els.btnPjOff.querySelector('[data-i18n="pjPowerOff"]');
+    if (span) span.textContent = t('pjPowerOffConfirm');
+    pjOffConfirmTimer = setTimeout(resetPjOffBtn, 3000);
+    return;
+  }
+  resetPjOffBtn();
+  if (els.pjlinkMsg) els.pjlinkMsg.textContent = t('pjChecking');
+  const res = await api.pjlinkPower({ ...getPjlinkCreds(), on: false });
+  if (res.ok) {
+    if (els.pjlinkMsg) els.pjlinkMsg.textContent = t('pjPowerOffSent');
+    if (els.pjlinkStatus) els.pjlinkStatus.textContent = t('pjStateCooling');
+  } else if (els.pjlinkMsg) {
+    els.pjlinkMsg.textContent = res.error || 'Error';
+  }
+});
+
+els.btnPjNet?.addEventListener('click', async () => {
+  if (els.pjlinkMsg) els.pjlinkMsg.textContent = t('pjChecking');
+  const res = await api.pjlinkInput({ ...getPjlinkCreds(), code: '51' });
+  if (els.pjlinkMsg) {
+    els.pjlinkMsg.textContent = res.ok ? t('pjInputSent') : (res.error || 'Error');
+  }
+});
 
 // AirMouse controls (auto-save on change so whiteboard updates immediately)
 els.amSens.addEventListener('input', () => { els.amSensVal.textContent = Number(els.amSens.value).toFixed(2); });

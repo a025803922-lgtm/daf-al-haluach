@@ -1,10 +1,11 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, protocol, globalShortcut, nativeImage, dialog, powerSaveBlocker, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, globalShortcut, nativeImage, dialog, powerSaveBlocker, powerMonitor, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 const { PwLinkStreamer, checkJpegIsBaseline420 } = require('./pwlink-streamer');
+const pjlink = require('./pjlink');
 const updater = require('./updater');
 const configStore = require('./config-store');
 const { createLockScreen } = require('./lock-screen');
@@ -513,6 +514,63 @@ function registerIPC() {
   ipcMain.handle('projector:start', () => {
     if (streamer) streamer.start();
     return streamer ? streamer.getStatus() : null;
+  });
+  ipcMain.handle('projector:openWebPage', async (_e, hostOverride) => {
+    const host = String(hostOverride || config.projector.host || '').trim();
+    if (!host || !/^[a-zA-Z0-9.-]+$/.test(host)) {
+      return { ok: false, error: 'Invalid projector IP address' };
+    }
+    const url = `http://${host}`;
+    try {
+      await shell.openExternal(url);
+      if (streamer) streamer._log(`Opened projector web page: ${url}`);
+      return { ok: true, url };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle('projector:pjlinkStatus', async (_e, overrides = {}) => {
+    const host = String((overrides && overrides.host) || config.projector.host || '').trim();
+    const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
+    const password = overrides && overrides.password !== undefined
+      ? String(overrides.password)
+      : String(config.projector.pjlinkPassword || '');
+    return pjlink.getInfo({ host, port, password });
+  });
+  ipcMain.handle('projector:pjlinkPower', async (_e, { on, host, password } = {}) => {
+    const targetHost = String(host || config.projector.host || '').trim();
+    const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
+    const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
+    const res = await pjlink.setPower({ host: targetHost, port, password: pwd, on: Boolean(on) });
+    if (streamer) {
+      streamer._log(
+        res.ok
+          ? `PJLink Power ${on ? 'ON' : 'OFF'} sent to ${targetHost}`
+          : `PJLink Power ${on ? 'ON' : 'OFF'} failed: ${res.error}`
+      );
+    }
+    if (res.ok && on && streamer && config.projector.autoConnect) {
+      setTimeout(() => {
+        if (streamer && config.projector.autoConnect && !streamer.getStatus().connected) {
+          streamer.reconnectNow();
+        }
+      }, 6000);
+    }
+    return res;
+  });
+  ipcMain.handle('projector:pjlinkInput', async (_e, { code = '51', host, password } = {}) => {
+    const targetHost = String(host || config.projector.host || '').trim();
+    const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
+    const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
+    const res = await pjlink.setInput({ host: targetHost, port, password: pwd, code });
+    if (streamer) {
+      streamer._log(
+        res.ok
+          ? `PJLink switched ${targetHost} to ${res.label} (${res.code})`
+          : `PJLink input switch failed: ${res.error}`
+      );
+    }
+    return res;
   });
 
   ipcMain.handle('airmouse:getDevices', () => airInput.getDevices());

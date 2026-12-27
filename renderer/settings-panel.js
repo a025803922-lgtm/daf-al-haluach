@@ -17,6 +17,8 @@ export function createSettingsPanel({
 }) {
   let activeTab = 'display';
   let projectorStatus = null;
+  let pjOffArmed = false;
+  let pjOffTimer = null;
 
   function isOpen() {
     return overlay && !overlay.classList.contains('hidden');
@@ -323,6 +325,66 @@ export function createSettingsPanel({
       actRow.appendChild(actLbl);
       actRow.appendChild(actPills);
       bodyEl.appendChild(actRow);
+
+      // PJLink Projector Power & Input row (AirMouse-friendly)
+      const pjRow = document.createElement('div');
+      pjRow.className = 'ws-row';
+      const pjLbl = document.createElement('div');
+      pjLbl.className = 'ws-label';
+      pjLbl.textContent = t('pjRowLabel');
+      const pjPills = document.createElement('div');
+      pjPills.className = 'ws-pills';
+
+      const pjOnBtn = document.createElement('button');
+      pjOnBtn.type = 'button';
+      pjOnBtn.className = 'ws-pill ws-pill-accent';
+      pjOnBtn.textContent = `⏻ ${t('pjPowerOn')}`;
+      pjOnBtn.addEventListener('click', async () => {
+        const res = api.pjlinkPower ? await api.pjlinkPower({ on: true }) : { ok: false, error: 'Unavailable' };
+        showToast(res.ok ? t('pjPowerOnSent') : (res.error || 'Error'), 2400);
+      });
+      pjPills.appendChild(pjOnBtn);
+
+      const pjOffBtn = document.createElement('button');
+      pjOffBtn.type = 'button';
+      pjOffBtn.className = 'ws-pill';
+      pjOffBtn.textContent = pjOffArmed ? t('pjPowerOffConfirm') : `⏻ ${t('pjPowerOff')}`;
+      pjOffBtn.addEventListener('click', async () => {
+        if (!pjOffArmed) {
+          pjOffArmed = true;
+          pjOffBtn.textContent = t('pjPowerOffConfirm');
+          if (pjOffTimer) clearTimeout(pjOffTimer);
+          pjOffTimer = setTimeout(() => {
+            pjOffArmed = false;
+            pjOffTimer = null;
+            if (isOpen() && activeTab === 'system') render();
+          }, 3000);
+          return;
+        }
+        pjOffArmed = false;
+        if (pjOffTimer) {
+          clearTimeout(pjOffTimer);
+          pjOffTimer = null;
+        }
+        const res = api.pjlinkPower ? await api.pjlinkPower({ on: false }) : { ok: false, error: 'Unavailable' };
+        showToast(res.ok ? t('pjPowerOffSent') : (res.error || 'Error'), 2400);
+        if (isOpen() && activeTab === 'system') render();
+      });
+      pjPills.appendChild(pjOffBtn);
+
+      const pjNetBtn = document.createElement('button');
+      pjNetBtn.type = 'button';
+      pjNetBtn.className = 'ws-pill';
+      pjNetBtn.textContent = `🌐 ${t('pjNetInput')}`;
+      pjNetBtn.addEventListener('click', async () => {
+        const res = api.pjlinkInput ? await api.pjlinkInput({ code: '51' }) : { ok: false, error: 'Unavailable' };
+        showToast(res.ok ? t('pjInputSent') : (res.error || 'Error'), 2200);
+      });
+      pjPills.appendChild(pjNetBtn);
+
+      pjRow.appendChild(pjLbl);
+      pjRow.appendChild(pjPills);
+      bodyEl.appendChild(pjRow);
 
       addPillsRow(
         t('wordEngineLabel'),

@@ -13,6 +13,8 @@ const DEFAULT_CONFIG = {
     height: 800,
     jpegQuality: 85,
     autoConnect: true,
+    pjlinkPort: 4352,
+    pjlinkPassword: '',
   },
   airmouse: {
     vidPid: 'VID_1919&PID_1919',

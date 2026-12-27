@@ -95,6 +95,24 @@
           <button id="btn-start-proj" class="ctrl-btn" data-i18n="resumeStream">Resume Stream</button>
         </div>
 
+        <div class="capture-card" id="pjlink-card">
+          <div class="capture-head">
+            <strong data-i18n="pjTitle">Projector Remote (PJLink & Web)</strong>
+            <span class="badge" id="pjlink-status">—</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-pj-on" class="ctrl-btn ctrl-btn-primary">⏻ <span data-i18n="pjPowerOn">Power ON</span></button>
+            <button id="btn-pj-off" class="ctrl-btn ctrl-btn-danger">⏻ <span data-i18n="pjPowerOff">Power OFF</span></button>
+            <button id="btn-pj-net" class="ctrl-btn">⇄ <span data-i18n="pjNetInput">Network Input</span></button>
+            <button id="btn-pj-status" class="ctrl-btn">💡 <span data-i18n="pjCheckStatus">Status / Lamp</span></button>
+            <button id="btn-pj-web" class="ctrl-btn ctrl-btn-accent">🌐 <span data-i18n="pjOpenWeb">Open Web Page</span></button>
+          </div>
+          <div class="inline-group">
+            <input id="proj-pjlink-pass" type="password" placeholder="PJLink password (optional)" autocomplete="off" style="flex:1;" />
+          </div>
+          <div id="pjlink-msg" class="small-muted"></div>
+        </div>
+
         <div class="stats-grid">
           <div class="stat-box"><div class="stat-label" data-i18n="framesSent">Frames Sent</div><div class="stat-val" id="st-frames">0</div></div>
           <div class="stat-box"><div class="stat-label" data-i18n="requests">Requests</div><div class="stat-val" id="st-reqs">0</div></div>
