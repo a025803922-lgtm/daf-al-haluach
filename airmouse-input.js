@@ -14,9 +14,11 @@ function createAirMouseInput({
   log,
   isProjectorConnected = () => true,
   onWakeProjector = () => {},
+  onToggleBlank = () => {},
   wakeCooldownMs = 15000,
   wakeLongMs = 900,
   wakeDoubleMs = 700,
+  fsDoubleMs = 380,
 }) {
   let lastCursor = { x: 640, y: 400 };
   let airMouseDevices = [];
@@ -26,7 +28,28 @@ function createAirMouseInput({
   let lastWakeTapAt = 0;
   let wakeLongTimer = null;
   let wakeLongId = '';
+  let fsDoubleTimer = null;
   const heldKeys = new Set();
+
+  function handleFullscreenButtonPress() {
+    if (fsDoubleMs <= 0) {
+      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
+      return;
+    }
+    if (fsDoubleTimer) {
+      clearTimeout(fsDoubleTimer);
+      fsDoubleTimer = null;
+      try {
+        onToggleBlank();
+      } catch {}
+      return;
+    }
+    fsDoubleTimer = setTimeout(() => {
+      fsDoubleTimer = null;
+      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
+    }, fsDoubleMs);
+    if (fsDoubleTimer.unref) fsDoubleTimer.unref();
+  }
 
   function clearWakeLong() {
     if (wakeLongTimer) {
@@ -186,8 +209,12 @@ function createAirMouseInput({
 
   function dispatchExtraButton() {
     const act = getConfig().airmouse.extraButtonAction || 'back';
+    if (act === 'fullscreen') {
+      handleFullscreenButtonPress();
+      return;
+    }
     pushWhiteboardEvent('whiteboard:airmouse-action', {
-      type: act === 'fullscreen' ? 'toggle-fullscreen' : act,
+      type: act,
     });
   }
 
@@ -346,7 +373,7 @@ function createAirMouseInput({
         handleWakeDown({ kind: 'consumer', code: Number(msg.usage) }, cLabel);
       }
       if (Number(getConfig().airmouse.fullscreenConsumerUsage) > 0 && Number(msg.usage) === Number(getConfig().airmouse.fullscreenConsumerUsage)) {
-        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
+        handleFullscreenButtonPress();
         return;
       }
       if (msg.name === 'VolumeUp') {
@@ -397,7 +424,7 @@ function createAirMouseInput({
         return;
       }
       if (vk === Number(getConfig().airmouse.fullscreenVKey) || vk === 122) {
-        pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
+        handleFullscreenButtonPress();
         return;
       }
       if (!msg.fromAirMouse) return;

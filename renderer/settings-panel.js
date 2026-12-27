@@ -382,6 +382,16 @@ export function createSettingsPanel({
       });
       pjPills.appendChild(pjNetBtn);
 
+      const pjBlankBtn = document.createElement('button');
+      pjBlankBtn.type = 'button';
+      pjBlankBtn.className = 'ws-pill';
+      pjBlankBtn.textContent = `⬛ ${t('pjBlank')}`;
+      pjBlankBtn.addEventListener('click', async () => {
+        const res = api.pjlinkBlank ? await api.pjlinkBlank() : { ok: false, error: 'Unavailable' };
+        showToast(res.ok ? (res.muted ? t('pjBlankOn') : t('pjBlankOff')) : (res.error || 'Error'), 2200);
+      });
+      pjPills.appendChild(pjBlankBtn);
+
       pjRow.appendChild(pjLbl);
       pjRow.appendChild(pjPills);
       bodyEl.appendChild(pjRow);

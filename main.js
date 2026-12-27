@@ -109,6 +109,7 @@ const airInput = createAirMouseInput({
   log: (msg) => { if (streamer) streamer._log(msg); },
   isProjectorConnected: () => Boolean(streamer && streamer.getStatus().connected),
   onWakeProjector: (label) => sendPjlinkPower({ on: true, source: `AirMouse Wake: ${label}` }),
+  onToggleBlank: () => toggleProjectorBlank({ source: 'AirMouse Double-Fullscreen', fallbackBlackout: true }),
 });
 
 const bridge = createAirMouseBridge({
@@ -446,6 +447,26 @@ async function sendPjlinkPower({ on, host, password, source = 'UI' } = {}) {
   return res;
 }
 
+async function toggleProjectorBlank({ muted, host, password, source = 'UI', fallbackBlackout = false } = {}) {
+  const targetHost = String(host || config.projector.host || '').trim();
+  const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
+  const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
+  const res = typeof muted === 'boolean'
+    ? await pjlink.setAvMute({ host: targetHost, port, password: pwd, muted })
+    : await pjlink.toggleAvMute({ host: targetHost, port, password: pwd });
+  if (streamer) {
+    streamer._log(
+      res.ok
+        ? `[${source}] Projector Blank Screen ${res.muted ? 'ON' : 'OFF'} (${targetHost})`
+        : `[${source}] Projector Blank Screen failed: ${res.error}`
+    );
+  }
+  if (!res.ok && fallbackBlackout) {
+    pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-blackout' });
+  }
+  return res;
+}
+
 function registerIPC() {
   registerFileIPC({
     getConfig: () => config,
@@ -577,6 +598,9 @@ function registerIPC() {
       );
     }
     return res;
+  });
+  ipcMain.handle('projector:pjlinkBlank', async (_e, opts = {}) => {
+    return toggleProjectorBlank({ ...opts, source: 'UI', fallbackBlackout: false });
   });
 
   ipcMain.handle('airmouse:getDevices', () => airInput.getDevices());

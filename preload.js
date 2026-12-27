@@ -28,6 +28,7 @@ const INVOKE = {
   pjlinkStatus: 'projector:pjlinkStatus',
   pjlinkPower: 'projector:pjlinkPower',
   pjlinkInput: 'projector:pjlinkInput',
+  pjlinkBlank: 'projector:pjlinkBlank',
   getAirMouseDevices: 'airmouse:getDevices',
   refreshAirMouseDevices: 'airmouse:refreshDevices',
   setAirMouseCaptureMode: 'airmouse:setCaptureMode',

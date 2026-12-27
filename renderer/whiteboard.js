@@ -1445,13 +1445,20 @@ if (els.nikkudMarksRow) {
     b.type = 'button';
     b.className = 'nk-mark-btn';
     b.dataset.nkMark = m.id;
-    const glyph = document.createElement('span');
-    glyph.className = 'nk-glyph';
-    glyph.textContent = m.preview;
+    if (m.id === 'cholam' || m.id === 'shin' || m.id === 'sin') {
+      const glyph = document.createElement('span');
+      glyph.className = 'nk-glyph';
+      glyph.textContent = m.preview;
+      b.appendChild(glyph);
+    } else {
+      const shapeWrap = document.createElement('span');
+      shapeWrap.className = 'nk-svg-wrap';
+      shapeWrap.innerHTML = nikkudSvgMarkup(m.id, '#ffffff');
+      b.appendChild(shapeWrap);
+    }
     const name = document.createElement('span');
     name.className = 'nk-name';
     name.textContent = m.name;
-    b.appendChild(glyph);
     b.appendChild(name);
     b.addEventListener('click', (e) => {
       e.stopPropagation();

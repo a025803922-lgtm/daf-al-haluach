@@ -9,6 +9,7 @@ function setup(configOverrides = {}, opts = {}) {
   const inputEvents = [];
   const logs = [];
   const wakes = [];
+  const blanks = [];
   const config = {
     airmouse: { swapLeftRight: false, extraButtonAction: 'back', fullscreenVKey: 122, fullscreenConsumerUsage: 0, ...configOverrides },
   };
@@ -25,12 +26,14 @@ function setup(configOverrides = {}, opts = {}) {
     log: (m) => logs.push(m),
     isProjectorConnected: opts.isProjectorConnected || (() => true),
     onWakeProjector: (label) => wakes.push(label),
+    onToggleBlank: () => blanks.push(1),
     wakeCooldownMs: opts.wakeCooldownMs !== undefined ? opts.wakeCooldownMs : 15000,
     wakeLongMs: opts.wakeLongMs !== undefined ? opts.wakeLongMs : 900,
     wakeDoubleMs: opts.wakeDoubleMs !== undefined ? opts.wakeDoubleMs : 700,
+    fsDoubleMs: opts.fsDoubleMs !== undefined ? opts.fsDoubleMs : 0,
   });
   const actions = () => wbEvents.filter((e) => e[0] === 'whiteboard:airmouse-action').map((e) => e[1].type);
-  return { air, wbEvents, ctlEvents, inputEvents, logs, wakes, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
+  return { air, wbEvents, ctlEvents, inputEvents, logs, wakes, blanks, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
 }
 
 const key = (vkey, extra = {}) => ({ type: 'key', down: true, vkey, fromAirMouse: true, ...extra });
@@ -237,6 +240,25 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
     w4.air.handleBridgeMessage({ type: 'button', button: 'right', down: false, x: 1, y: 1 });
     w4.air.handleBridgeMessage({ type: 'button', button: 'right', down: true, x: 1, y: 1 });
     assert.strictEqual(w4.wakes.length, 1, 'matching captured button must wake');
+  }
+
+  // Fullscreen button: single press toggles fullscreen; double press toggles projector Blank Screen
+  {
+    const f1 = setup({ fullscreenVKey: 123 }, { fsDoubleMs: 60 });
+    f1.air.handleBridgeMessage(key(123));
+    f1.air.handleBridgeMessage({ type: 'key', down: false, vkey: 123, fromAirMouse: true });
+    assert.deepStrictEqual(f1.actions(), [], 'single fullscreen press waits for double-press window');
+    await new Promise((r) => setTimeout(r, 90));
+    assert.deepStrictEqual(f1.actions(), ['toggle-fullscreen'], 'single fullscreen press toggles fullscreen after window');
+    assert.strictEqual(f1.blanks.length, 0);
+
+    const f2 = setup({ fullscreenVKey: 123 }, { fsDoubleMs: 80 });
+    f2.air.handleBridgeMessage(key(123));
+    f2.air.handleBridgeMessage({ type: 'key', down: false, vkey: 123, fromAirMouse: true });
+    f2.air.handleBridgeMessage(key(123));
+    await new Promise((r) => setTimeout(r, 110));
+    assert.strictEqual(f2.blanks.length, 1, 'double fullscreen press triggers projector blank');
+    assert.deepStrictEqual(f2.actions(), [], 'double fullscreen press must NOT toggle fullscreen');
   }
 
   console.log('AIRMOUSE INPUT TESTS PASSED!');

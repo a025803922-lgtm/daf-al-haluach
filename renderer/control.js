@@ -31,6 +31,7 @@ const els = {
   btnPjOn: document.getElementById('btn-pj-on'),
   btnPjOff: document.getElementById('btn-pj-off'),
   btnPjNet: document.getElementById('btn-pj-net'),
+  btnPjBlank: document.getElementById('btn-pj-blank'),
   btnPjStatus: document.getElementById('btn-pj-status'),
   btnPjWeb: document.getElementById('btn-pj-web'),
   stFrames: document.getElementById('st-frames'),
@@ -500,6 +501,14 @@ els.btnPjNet?.addEventListener('click', async () => {
   const res = await api.pjlinkInput({ ...getPjlinkCreds(), code: '51' });
   if (els.pjlinkMsg) {
     els.pjlinkMsg.textContent = res.ok ? t('pjInputSent') : (res.error || 'Error');
+  }
+});
+
+els.btnPjBlank?.addEventListener('click', async () => {
+  if (els.pjlinkMsg) els.pjlinkMsg.textContent = t('pjChecking');
+  const res = await api.pjlinkBlank(getPjlinkCreds());
+  if (els.pjlinkMsg) {
+    els.pjlinkMsg.textContent = res.ok ? (res.muted ? t('pjBlankOn') : t('pjBlankOff')) : (res.error || 'Error');
   }
 });
 

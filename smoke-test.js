@@ -40,7 +40,7 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         })();
       `);
       console.log('Explorer Sidebar Check:', JSON.stringify(expSbCheck));
-      if (expSbCheck.width < 145 || expSbCheck.downBottom > 800 || expSbCheck.scrollHeight > expSbCheck.clientHeight + 2) {
+      if (expSbCheck.width < 175 || expSbCheck.downBottom > 800 || expSbCheck.scrollHeight > expSbCheck.clientHeight + 2) {
         throw new Error('Explorer sidebar layout check failed: ' + JSON.stringify(expSbCheck));
       }
 
@@ -455,7 +455,7 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         })();
       `);
       console.log('Viewer Sidebar Check:', JSON.stringify(viewerSbCheck));
-      if (viewerSbCheck.width < 145 || viewerSbCheck.downBottom > 800 || viewerSbCheck.scrollHeight > viewerSbCheck.clientHeight + 2 || !viewerSbCheck.settingsVisible) {
+      if (viewerSbCheck.width < 175 || viewerSbCheck.downBottom > 800 || viewerSbCheck.scrollHeight > viewerSbCheck.clientHeight + 2 || !viewerSbCheck.settingsVisible) {
         throw new Error('Viewer sidebar layout check failed: ' + JSON.stringify(viewerSbCheck));
       }
       const wsRes = await whiteboardWin.webContents.executeJavaScript(`
@@ -485,12 +485,20 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
         (async () => {
           window.__wbTest.action('toggle-nikkud');
           await new Promise(r => setTimeout(r, 100));
-          const barVisible = !document.getElementById('nikkud-bar').classList.contains('hidden');
+          const barEl = document.getElementById('nikkud-bar');
+          const barVisible = !barEl.classList.contains('hidden');
+          const barRect = barEl.getBoundingClientRect();
+          const svgMarks = barEl.querySelectorAll('.nk-mark-btn .nk-svg-wrap').length;
+          const glyphMarks = barEl.querySelectorAll('.nk-mark-btn .nk-glyph').length;
           const slot = document.querySelector('.pdf-page-slot');
           const r = slot.getBoundingClientRect();
           const st = window.__wbTest.getState();
           return {
             barVisible,
+            barLeft: Math.round(barRect.left),
+            barBottom: Math.round(barRect.bottom),
+            svgMarks,
+            glyphMarks,
             markCount: document.querySelectorAll('.nk-mark-btn').length,
             defaultColor: st.nikkudColor,
             defaultSize: st.nikkudSizeMode,
@@ -557,6 +565,10 @@ function createSmokeTest({ getWhiteboardWin, getStreamer, getConfig, getLastJpeg
       console.log('Nikkud Stamp Test:', JSON.stringify({ ...nkSetup, ...nkProtected, nkAfterErase, nkUndoRes }));
       if (
         !nkSetup.barVisible ||
+        nkSetup.barLeft > 24 ||
+        nkSetup.barBottom > 800 ||
+        nkSetup.svgMarks !== 8 ||
+        nkSetup.glyphMarks !== 3 ||
         nkSetup.markCount !== 11 ||
         nkSetup.defaultColor !== 'black' ||
         nkSetup.defaultSize !== 'auto' ||

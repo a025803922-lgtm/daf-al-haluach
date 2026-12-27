@@ -10,6 +10,8 @@ function startFakeProjector({ authSalt = null, password = '', state = {} }) {
     power: state.power !== undefined ? state.power : '1',
     lamp: state.lamp !== undefined ? state.lamp : '1240 1',
     input: state.input !== undefined ? state.input : '51',
+    avmt: state.avmt !== undefined ? state.avmt : '30',
+    reject3xAvmt: Boolean(state.reject3xAvmt),
     busy: Boolean(state.busy),
     commands: [],
   };
@@ -50,6 +52,16 @@ function startFakeProjector({ authSalt = null, password = '', state = {} }) {
         } else if (line.startsWith('%1INPT ')) {
           proj.input = line.slice(7).trim();
           sock.write('%1INPT=OK\r');
+        } else if (line === '%1AVMT ?') {
+          sock.write(`%1AVMT=${proj.avmt}\r`);
+        } else if (line.startsWith('%1AVMT ')) {
+          const val = line.slice(7).trim();
+          if (proj.reject3xAvmt && val.startsWith('3')) {
+            sock.write('%1AVMT=ERR2\r');
+          } else {
+            proj.avmt = val;
+            sock.write('%1AVMT=OK\r');
+          }
         } else {
           sock.write('%1POWR=ERR1\r');
         }
@@ -93,6 +105,34 @@ function startFakeProjector({ authSalt = null, password = '', state = {} }) {
       const on = await pjlink.setPower({ host: '127.0.0.1', port: fake.port, on: true });
       assert.strictEqual(on.ok, true);
       assert.strictEqual(fake.proj.power, '1');
+
+      const t1 = await pjlink.toggleAvMute({ host: '127.0.0.1', port: fake.port });
+      assert.strictEqual(t1.ok, true);
+      assert.strictEqual(t1.muted, true);
+      assert.strictEqual(fake.proj.avmt, '31');
+
+      const t2 = await pjlink.toggleAvMute({ host: '127.0.0.1', port: fake.port });
+      assert.strictEqual(t2.ok, true);
+      assert.strictEqual(t2.muted, false);
+      assert.strictEqual(fake.proj.avmt, '30');
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // 1b. AV Mute ERR2 fallback to 11/10 (video-only mute)
+  {
+    const fake = await startFakeProjector({ state: { avmt: '10', reject3xAvmt: true } });
+    try {
+      const mOn = await pjlink.setAvMute({ host: '127.0.0.1', port: fake.port, muted: true });
+      assert.strictEqual(mOn.ok, true);
+      assert.strictEqual(mOn.muted, true);
+      assert.strictEqual(fake.proj.avmt, '11');
+
+      const mOff = await pjlink.setAvMute({ host: '127.0.0.1', port: fake.port, muted: false });
+      assert.strictEqual(mOff.ok, true);
+      assert.strictEqual(mOff.muted, false);
+      assert.strictEqual(fake.proj.avmt, '10');
     } finally {
       await fake.close();
     }

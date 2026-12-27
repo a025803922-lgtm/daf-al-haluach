@@ -216,6 +216,36 @@ async function setInput({ host, port = DEFAULT_PORT, password = '', code = '51',
   return { ok: true, code: cleanCode, label: formatInputCode(cleanCode), value: res.value };
 }
 
+async function getAvMute({ host, port = DEFAULT_PORT, password = '', timeoutMs = 4000 }) {
+  const res = await sendWithAuthFallback({ host, port, password, command: '%1AVMT ?', timeoutMs });
+  if (!res.ok) return res;
+  const value = String(res.value || '').trim();
+  return {
+    ok: true,
+    value,
+    muted: value === '11' || value === '31',
+    usedPassword: res.usedPassword !== undefined ? res.usedPassword : password,
+  };
+}
+
+async function setAvMute({ host, port = DEFAULT_PORT, password = '', muted, timeoutMs = 4000 }) {
+  const primary = muted ? '31' : '30';
+  let res = await sendWithAuthFallback({ host, port, password, command: `%1AVMT ${primary}`, timeoutMs });
+  if (!res.ok && res.code === 'ERR2') {
+    const fallback = muted ? '11' : '10';
+    res = await sendWithAuthFallback({ host, port, password, command: `%1AVMT ${fallback}`, timeoutMs });
+  }
+  if (!res.ok) return res;
+  return { ok: true, muted: Boolean(muted), value: res.value };
+}
+
+async function toggleAvMute({ host, port = DEFAULT_PORT, password = '', timeoutMs = 4000 }) {
+  const cur = await getAvMute({ host, port, password, timeoutMs });
+  if (!cur.ok) return cur;
+  const usedPassword = cur.usedPassword !== undefined ? cur.usedPassword : password;
+  return setAvMute({ host, port, password: usedPassword, muted: !cur.muted, timeoutMs });
+}
+
 module.exports = {
   DEFAULT_PORT,
   POWER_STATES,
@@ -224,6 +254,9 @@ module.exports = {
   getInfo,
   setPower,
   setInput,
+  getAvMute,
+  setAvMute,
+  toggleAvMute,
   parseLampResponse,
   formatInputCode,
 };
