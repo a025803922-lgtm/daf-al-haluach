@@ -183,6 +183,12 @@ namespace AirMouseBridge
 
         [DllImport("user32.dll")]
         public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeBeginPeriod(uint uMilliseconds);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeEndPeriod(uint uMilliseconds);
     }
 
     internal sealed class BridgeForm : Form
@@ -204,11 +210,27 @@ namespace AirMouseBridge
         private bool _targetStatusInitialized = false;
         private System.Windows.Forms.Timer _devChangeTimer;
 
-        private double _cx = 640;
-        private double _cy = 400;
+        private const double EMIT_INTERVAL_MS = 6.0;
+        private const double PREC_MIN_GAIN = 0.50;
+        private const double PREC_RAMP_COUNTS = 4.5;
+        private const double SMOOTH_MIN_ALPHA = 0.88;
+        private const double SMOOTH_MAX_ALPHA = 1.0;
+        private const double SMOOTH_RAMP_PX = 4.0;
+        private const double SMOOTH_SETTLE_EPS = 0.2;
+        private const double CLICK_SYNC_RADIUS_PX = 6.0;
+
+        private readonly object _stateLock = new object();
+        private double _rawCx = 640.0;
+        private double _rawCy = 400.0;
+        private double _cx = 640.0;
+        private double _cy = 400.0;
         private int _lastEmitX = -1;
         private int _lastEmitY = -1;
-        private uint _lastMoveEmitTick = 0;
+        private double _lastMoveEmitMs = -1000.0;
+        private double _lastSmoothMs = 0.0;
+        private bool _movePending = false;
+        private System.Threading.Timer _settleTimer;
+        private bool _highResTimerActive = false;
 
         private long _lastAirMouseTick = 0;
         private long _lastOtherMouseTick = 0;
@@ -241,6 +263,7 @@ namespace AirMouseBridge
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            try { if (Native.timeBeginPeriod(1) == 0) _highResTimerActive = true; } catch { }
             _outStop = false;
             _outThread = new Thread(StdoutWriterLoop);
             _outThread.IsBackground = true;
@@ -253,6 +276,7 @@ namespace AirMouseBridge
                 _devChangeTimer.Stop();
                 HandleDeviceChangeDebounced();
             };
+            _settleTimer = new System.Threading.Timer(_ => EmitMoveIfReady(false), null, Timeout.Infinite, Timeout.Infinite);
             RefreshDeviceList();
             RegisterInputs();
             InstallHooks();
@@ -273,7 +297,22 @@ namespace AirMouseBridge
                 _devChangeTimer.Dispose();
                 _devChangeTimer = null;
             }
+            if (_settleTimer != null)
+            {
+                try
+                {
+                    _settleTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                    _settleTimer.Dispose();
+                }
+                catch { }
+                _settleTimer = null;
+            }
             UninstallHooks();
+            if (_highResTimerActive)
+            {
+                try { Native.timeEndPeriod(1); } catch { }
+                _highResTimerActive = false;
+            }
             _outStop = true;
             _outSignal.Set();
             if (_outThread != null)
@@ -710,6 +749,89 @@ namespace AirMouseBridge
             }
         }
 
+        private void ScheduleSettleTimer(int delayMs)
+        {
+            System.Threading.Timer t = _settleTimer;
+            if (t != null)
+            {
+                try { t.Change(delayMs, Timeout.Infinite); } catch { }
+            }
+        }
+
+        private void EmitMoveIfReady(bool force)
+        {
+            double nowMs = _clock.Elapsed.TotalMilliseconds;
+            int emitX = 0;
+            int emitY = 0;
+            bool shouldEmit = false;
+            bool stillPending = false;
+
+            lock (_stateLock)
+            {
+                if (!force && !_movePending) return;
+                double sinceEmit = nowMs - _lastMoveEmitMs;
+                if (!force && sinceEmit < EMIT_INTERVAL_MS)
+                {
+                    stillPending = _movePending;
+                }
+                else
+                {
+                    double ex = _rawCx - _cx;
+                    double ey = _rawCy - _cy;
+                    double dist = Math.Sqrt(ex * ex + ey * ey);
+                    if (dist <= SMOOTH_SETTLE_EPS)
+                    {
+                        _cx = _rawCx;
+                        _cy = _rawCy;
+                        _movePending = false;
+                    }
+                    else
+                    {
+                        double ramp = Math.Min(1.0, dist / SMOOTH_RAMP_PX);
+                        double baseAlpha = SMOOTH_MIN_ALPHA + (SMOOTH_MAX_ALPHA - SMOOTH_MIN_ALPHA) * ramp;
+                        double dtMs = (_lastSmoothMs <= 0.0) ? EMIT_INTERVAL_MS : Math.Min(50.0, Math.Max(4.0, nowMs - _lastSmoothMs));
+                        double alpha = 1.0 - Math.Pow(1.0 - baseAlpha, dtMs / EMIT_INTERVAL_MS);
+                        _cx += ex * alpha;
+                        _cy += ey * alpha;
+                        double remX = _rawCx - _cx;
+                        double remY = _rawCy - _cy;
+                        if (Math.Sqrt(remX * remX + remY * remY) <= SMOOTH_SETTLE_EPS)
+                        {
+                            _cx = _rawCx;
+                            _cy = _rawCy;
+                            _movePending = false;
+                        }
+                        else
+                        {
+                            _movePending = true;
+                        }
+                    }
+                    _lastSmoothMs = nowMs;
+                    int ix = (int)Math.Round(_cx);
+                    int iy = (int)Math.Round(_cy);
+                    _lastMoveEmitMs = nowMs;
+                    if (ix != _lastEmitX || iy != _lastEmitY)
+                    {
+                        _lastEmitX = ix;
+                        _lastEmitY = iy;
+                        emitX = ix;
+                        emitY = iy;
+                        shouldEmit = true;
+                    }
+                    stillPending = _movePending;
+                }
+            }
+
+            if (shouldEmit)
+            {
+                EmitJson(string.Format("{{\"type\":\"move\",\"x\":{0},\"y\":{1}}}", emitX, emitY));
+            }
+            if (stillPending)
+            {
+                ScheduleSettleTimer(6);
+            }
+        }
+
         private void ProcessAirMouse(Native.RAWMOUSE mouse, string vidPid)
         {
             bool moved = false;
@@ -717,48 +839,104 @@ namespace AirMouseBridge
             {
                 if (mouse.lLastX != 0 || mouse.lLastY != 0)
                 {
-                    _cx += mouse.lLastX * _sensitivity;
-                    _cy += mouse.lLastY * _sensitivity;
-                    if (_cx < 0) _cx = 0;
-                    if (_cy < 0) _cy = 0;
-                    if (_cx > _width - 1) _cx = _width - 1;
-                    if (_cy > _height - 1) _cy = _height - 1;
+                    double nowMs = _clock.Elapsed.TotalMilliseconds;
+                    lock (_stateLock)
+                    {
+                        double dx = mouse.lLastX;
+                        double dy = mouse.lLastY;
+                        double mag = Math.Sqrt(dx * dx + dy * dy);
+                        double gain = PREC_MIN_GAIN + (1.0 - PREC_MIN_GAIN) * Math.Min(
+                            1.0, Math.Max(0.0, (mag - 1.0) / (PREC_RAMP_COUNTS - 1.0)));
+                        double scale = _sensitivity * gain;
+                        _rawCx += dx * scale;
+                        _rawCy += dy * scale;
+                        if (_rawCx < 0.0) _rawCx = 0.0;
+                        if (_rawCy < 0.0) _rawCy = 0.0;
+                        if (_rawCx > _width - 1) _rawCx = _width - 1;
+                        if (_rawCy > _height - 1) _rawCy = _height - 1;
+                        if (!_movePending && _lastSmoothMs <= 0.0)
+                        {
+                            _lastSmoothMs = nowMs - EMIT_INTERVAL_MS;
+                        }
+                        _movePending = true;
+                    }
                     moved = true;
                 }
             }
 
-            int ix = (int)Math.Round(_cx);
-            int iy = (int)Math.Round(_cy);
-            uint tick = Native.GetTickCount();
-
-            if (moved && (ix != _lastEmitX || iy != _lastEmitY) && (tick - _lastMoveEmitTick >= 14))
+            if (moved)
             {
-                _lastEmitX = ix;
-                _lastEmitY = iy;
-                _lastMoveEmitTick = tick;
-                EmitJson(string.Format("{{\"type\":\"move\",\"x\":{0},\"y\":{1}}}", ix, iy));
+                EmitMoveIfReady(false);
             }
 
             ushort bf = mouse.usButtonFlags;
-            if ((bf & Native.RI_MOUSE_LEFT_BUTTON_DOWN) != 0) EmitButton("left", true, ix, iy);
-            if ((bf & Native.RI_MOUSE_LEFT_BUTTON_UP) != 0) EmitButton("left", false, ix, iy);
-            if ((bf & Native.RI_MOUSE_RIGHT_BUTTON_DOWN) != 0) EmitButton("right", true, ix, iy);
-            if ((bf & Native.RI_MOUSE_RIGHT_BUTTON_UP) != 0) EmitButton("right", false, ix, iy);
-            if ((bf & Native.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0) EmitButton("middle", true, ix, iy);
-            if ((bf & Native.RI_MOUSE_MIDDLE_BUTTON_UP) != 0) EmitButton("middle", false, ix, iy);
-            if ((bf & Native.RI_MOUSE_BUTTON_4_DOWN) != 0) EmitButton("x1", true, ix, iy);
-            if ((bf & Native.RI_MOUSE_BUTTON_4_UP) != 0) EmitButton("x1", false, ix, iy);
-            if ((bf & Native.RI_MOUSE_BUTTON_5_DOWN) != 0) EmitButton("x2", true, ix, iy);
-            if ((bf & Native.RI_MOUSE_BUTTON_5_UP) != 0) EmitButton("x2", false, ix, iy);
-            if ((bf & Native.RI_MOUSE_WHEEL) != 0)
+            ushort anyBtnMask = (ushort)(
+                Native.RI_MOUSE_LEFT_BUTTON_DOWN | Native.RI_MOUSE_LEFT_BUTTON_UP |
+                Native.RI_MOUSE_RIGHT_BUTTON_DOWN | Native.RI_MOUSE_RIGHT_BUTTON_UP |
+                Native.RI_MOUSE_MIDDLE_BUTTON_DOWN | Native.RI_MOUSE_MIDDLE_BUTTON_UP |
+                Native.RI_MOUSE_BUTTON_4_DOWN | Native.RI_MOUSE_BUTTON_4_UP |
+                Native.RI_MOUSE_BUTTON_5_DOWN | Native.RI_MOUSE_BUTTON_5_UP);
+
+            int ix = 0;
+            int iy = 0;
+            if ((bf & anyBtnMask) != 0)
             {
-                int delta = mouse.usButtonData;
-                EmitJson(string.Format("{{\"type\":\"wheel\",\"delta\":{0},\"x\":{1},\"y\":{2}}}", delta, ix, iy));
+                bool emitSyncMove = false;
+                double nowMs = _clock.Elapsed.TotalMilliseconds;
+                lock (_stateLock)
+                {
+                    ix = (int)Math.Round(_cx);
+                    iy = (int)Math.Round(_cy);
+                    double remX = _rawCx - _cx;
+                    double remY = _rawCy - _cy;
+                    if (Math.Sqrt(remX * remX + remY * remY) <= CLICK_SYNC_RADIUS_PX)
+                    {
+                        _rawCx = _cx;
+                        _rawCy = _cy;
+                        _movePending = false;
+                    }
+                    if (ix != _lastEmitX || iy != _lastEmitY)
+                    {
+                        _lastEmitX = ix;
+                        _lastEmitY = iy;
+                        _lastMoveEmitMs = nowMs;
+                        emitSyncMove = true;
+                    }
+                }
+                if (emitSyncMove)
+                {
+                    EmitJson(string.Format("{{\"type\":\"move\",\"x\":{0},\"y\":{1}}}", ix, iy));
+                }
+
+                if ((bf & Native.RI_MOUSE_LEFT_BUTTON_DOWN) != 0) EmitButton("left", true, ix, iy);
+                if ((bf & Native.RI_MOUSE_LEFT_BUTTON_UP) != 0) EmitButton("left", false, ix, iy);
+                if ((bf & Native.RI_MOUSE_RIGHT_BUTTON_DOWN) != 0) EmitButton("right", true, ix, iy);
+                if ((bf & Native.RI_MOUSE_RIGHT_BUTTON_UP) != 0) EmitButton("right", false, ix, iy);
+                if ((bf & Native.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0) EmitButton("middle", true, ix, iy);
+                if ((bf & Native.RI_MOUSE_MIDDLE_BUTTON_UP) != 0) EmitButton("middle", false, ix, iy);
+                if ((bf & Native.RI_MOUSE_BUTTON_4_DOWN) != 0) EmitButton("x1", true, ix, iy);
+                if ((bf & Native.RI_MOUSE_BUTTON_4_UP) != 0) EmitButton("x1", false, ix, iy);
+                if ((bf & Native.RI_MOUSE_BUTTON_5_DOWN) != 0) EmitButton("x2", true, ix, iy);
+                if ((bf & Native.RI_MOUSE_BUTTON_5_UP) != 0) EmitButton("x2", false, ix, iy);
             }
-            if ((bf & Native.RI_MOUSE_HWHEEL) != 0)
+
+            if ((bf & (Native.RI_MOUSE_WHEEL | Native.RI_MOUSE_HWHEEL)) != 0)
             {
-                int hdelta = mouse.usButtonData;
-                EmitJson(string.Format("{{\"type\":\"hwheel\",\"delta\":{0},\"x\":{1},\"y\":{2}}}", hdelta, ix, iy));
+                lock (_stateLock)
+                {
+                    ix = (int)Math.Round(_cx);
+                    iy = (int)Math.Round(_cy);
+                }
+                if ((bf & Native.RI_MOUSE_WHEEL) != 0)
+                {
+                    int delta = mouse.usButtonData;
+                    EmitJson(string.Format("{{\"type\":\"wheel\",\"delta\":{0},\"x\":{1},\"y\":{2}}}", delta, ix, iy));
+                }
+                if ((bf & Native.RI_MOUSE_HWHEEL) != 0)
+                {
+                    int hdelta = mouse.usButtonData;
+                    EmitJson(string.Format("{{\"type\":\"hwheel\",\"delta\":{0},\"x\":{1},\"y\":{2}}}", hdelta, ix, iy));
+                }
             }
         }
 
@@ -849,8 +1027,25 @@ namespace AirMouseBridge
             if (json.Contains("\"setPos\""))
             {
                 double x, y;
-                if (TryGetNumber(json, "x", out x)) _cx = Math.Max(0, Math.Min(_width - 1, x));
-                if (TryGetNumber(json, "y", out y)) _cy = Math.Max(0, Math.Min(_height - 1, y));
+                bool hasX = TryGetNumber(json, "x", out x);
+                bool hasY = TryGetNumber(json, "y", out y);
+                lock (_stateLock)
+                {
+                    if (hasX)
+                    {
+                        double nx = Math.Max(0.0, Math.Min(_width - 1, x));
+                        _rawCx = nx;
+                        _cx = nx;
+                    }
+                    if (hasY)
+                    {
+                        double ny = Math.Max(0.0, Math.Min(_height - 1, y));
+                        _rawCy = ny;
+                        _cy = ny;
+                    }
+                    _movePending = false;
+                    _lastSmoothMs = 0.0;
+                }
                 return;
             }
             if (json.Contains("\"config\""))
@@ -867,9 +1062,9 @@ namespace AirMouseBridge
                     }
                 }
                 double w, h, sens;
-                if (TryGetNumber(json, "width", out w) && w >= 320) _width = (int)w;
-                if (TryGetNumber(json, "height", out h) && h >= 240) _height = (int)h;
-                if (TryGetNumber(json, "sensitivity", out sens) && sens >= 0.2 && sens <= 6.0) _sensitivity = sens;
+                bool hasW = TryGetNumber(json, "width", out w) && w >= 320;
+                bool hasH = TryGetNumber(json, "height", out h) && h >= 240;
+                bool hasSens = TryGetNumber(json, "sensitivity", out sens) && sens >= 0.2 && sens <= 6.0;
                 bool iso, cap;
                 if (TryGetBool(json, "isolate", out iso))
                 {
@@ -877,11 +1072,21 @@ namespace AirMouseBridge
                     if (!iso) ResetSwallowedButtons();
                 }
                 if (TryGetBool(json, "captureAny", out cap)) _captureAny = cap;
-                _cx = Math.Max(0, Math.Min(_width - 1, _cx));
-                _cy = Math.Max(0, Math.Min(_height - 1, _cy));
+                double ackSens;
+                lock (_stateLock)
+                {
+                    if (hasW) _width = (int)w;
+                    if (hasH) _height = (int)h;
+                    if (hasSens) _sensitivity = sens;
+                    _rawCx = Math.Max(0.0, Math.Min(_width - 1, _rawCx));
+                    _rawCy = Math.Max(0.0, Math.Min(_height - 1, _rawCy));
+                    _cx = Math.Max(0.0, Math.Min(_width - 1, _cx));
+                    _cy = Math.Max(0.0, Math.Min(_height - 1, _cy));
+                    ackSens = _sensitivity;
+                }
                 EmitJson(string.Format(
                     "{{\"type\":\"config_ack\",\"vidPid\":\"{0}\",\"isolate\":{1},\"sensitivity\":{2}}}",
-                    JsonEsc(_targetVidPid), _isolate ? "true" : "false", _sensitivity.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                    JsonEsc(_targetVidPid), _isolate ? "true" : "false", ackSens.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 if (vidChanged)
                 {
                     try { BeginInvoke(new Action(() => { RefreshDeviceList(); CheckTargetPresence(false); })); } catch { }
