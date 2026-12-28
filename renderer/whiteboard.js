@@ -1533,6 +1533,8 @@ let cursorRaf = 0;
 
 api.onCursor(({ x, y }) => {
   lastCursorPos = { x, y };
+  // Move cursor immediately on IPC receipt to avoid 1 extra OSR frame of rAF delay
+  els.cursor.style.transform = `translate(${x}px, ${y}px)`;
   pendingCursor = { x, y };
   if (cursorRaf) return;
   cursorRaf = requestAnimationFrame(() => {
@@ -1540,7 +1542,6 @@ api.onCursor(({ x, y }) => {
     if (!pendingCursor) return;
     const { x: cx, y: cy } = pendingCursor;
     pendingCursor = null;
-    els.cursor.style.transform = `translate(${cx}px, ${cy}px)`;
     if (overlays.spotlightOn) overlays.updateSpotlightPos(cy);
     if (overlays.laserOn) overlays.pushLaserTrail(cx, cy);
     if (pureFullscreen) {

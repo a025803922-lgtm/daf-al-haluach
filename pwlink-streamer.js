@@ -201,15 +201,20 @@ class PwLinkStreamer extends EventEmitter {
     this._firstReqLogged = false;
     this._firstFrameLogged = false;
     this._lastReqAt = 0;
+    this._lastSentBytes = 0;
     this._lastReqSize = null;
     this._lastFrameSentAt = 0;
     this._lastFullJpegSentAt = 0;
     this._postConnectFullLeft = 0;
-    this.minFullIntervalMs = options.minFullIntervalMs || 75;
+    this.minFullIntervalMs = options.minFullIntervalMs || 36;
+    this._baseMinFullIntervalMs = this.minFullIntervalMs;
+    this.maxBytesPerMs = options.maxBytesPerMs || 1560;
+    this._lastSentBytes = 0;
     this.idleUpdateMs = options.idleUpdateMs || 1200;
     this._frameTimes = [];
     this._logs = [];
     this._reconnectTimer = null;
+    this._paceTimer = null;
     this._loopTimer = null;
     this._keepaliveTimer = null;
     this._ctrlSocket = null;
@@ -288,6 +293,27 @@ class PwLinkStreamer extends EventEmitter {
     this._trySendFrame();
   }
 
+  stepBackPacing(stepMs = 15, maxMs = 75) {
+    this.minFullIntervalMs = Math.min(maxMs, this.minFullIntervalMs + stepMs);
+    return this.minFullIntervalMs;
+  }
+
+  _getEffectiveMinIntervalMs() {
+    const byteIntervalMs = this._lastSentBytes > 0
+      ? Math.min(65, Math.round(this._lastSentBytes / this.maxBytesPerMs))
+      : 0;
+    return Math.max(this.minFullIntervalMs, byteIntervalMs);
+  }
+
+  msUntilReady() {
+    if (!this._connected || !this._rfbSocket || this._rfbSocket.destroyed) return 0;
+    const effectiveMin = this._getEffectiveMinIntervalMs();
+    const paceWait = Math.max(0, effectiveMin - (Date.now() - this._lastFullJpegSentAt));
+    if (this._waitingDrain || this._rfbSocket.writableLength > 0) return Math.max(20, paceWait);
+    if (this._pendingReqs.length === 0) return Math.max(12, paceWait);
+    return paceWait;
+  }
+
   updateConfig(cfg = {}) {
     let needsRestart = false;
     if (cfg.host && cfg.host !== this.host) {
@@ -314,6 +340,7 @@ class PwLinkStreamer extends EventEmitter {
       this.autoConnect = cfg.autoConnect;
     }
     if (needsRestart && this._running) {
+      this.minFullIntervalMs = this._baseMinFullIntervalMs;
       this._log(`Config changed (${this.host} ${this.width}x${this.height}), reconnecting...`);
       this.reconnectNow();
     }
@@ -347,6 +374,7 @@ class PwLinkStreamer extends EventEmitter {
       this._reconnectTimer = null;
     }
     this._backoffMs = 1000;
+    this.minFullIntervalMs = this._baseMinFullIntervalMs;
     this._teardownSession();
     this.stats.reconnects++;
     this._log('Manual reconnect triggered');
@@ -363,6 +391,11 @@ class PwLinkStreamer extends EventEmitter {
     this._firstReqLogged = false;
     this._firstFrameLogged = false;
     this._lastReqAt = 0;
+    this._lastSentBytes = 0;
+    if (this._paceTimer) {
+      clearTimeout(this._paceTimer);
+      this._paceTimer = null;
+    }
     if (this._keepaliveTimer) {
       clearInterval(this._keepaliveTimer);
       this._keepaliveTimer = null;
@@ -416,6 +449,14 @@ class PwLinkStreamer extends EventEmitter {
   _trySendFrame() {
     if (!this._connected || !this._rfbSocket || this._rfbSocket.destroyed) return;
     if (this._waitingDrain) return;
+    if (this._rfbSocket.writableLength > 0) {
+      this._waitingDrain = true;
+      this._rfbSocket.once('drain', () => {
+        this._waitingDrain = false;
+        this._trySendFrame();
+      });
+      return;
+    }
     if (this._pendingReqs.length === 0 || !this._currentJpeg) return;
 
     const req = this._pendingReqs[0];
@@ -426,8 +467,21 @@ class PwLinkStreamer extends EventEmitter {
 
     try {
       if (shouldSendFull) {
-        if (now - this._lastFullJpegSentAt < this.minFullIntervalMs) {
-          return; // Pace hardware JPEG decoder cleanly (timer retries in 15ms)
+        const effectiveMin = this._getEffectiveMinIntervalMs();
+        const sinceLastFull = now - this._lastFullJpegSentAt;
+        if (sinceLastFull < effectiveMin) {
+          if (!this._paceTimer) {
+            const waitMs = Math.max(1, effectiveMin - sinceLastFull);
+            this._paceTimer = setTimeout(() => {
+              this._paceTimer = null;
+              this._trySendFrame();
+            }, waitMs);
+          }
+          return;
+        }
+        if (this._paceTimer) {
+          clearTimeout(this._paceTimer);
+          this._paceTimer = null;
         }
         const pkt = buildFramePacket(this._currentJpeg, this.width, this.height);
         const ok = this._rfbSocket.write(pkt);
@@ -439,6 +493,7 @@ class PwLinkStreamer extends EventEmitter {
         }
         this._pendingReqs.shift();
         this._lastSentJpeg = this._currentJpeg;
+        this._lastSentBytes = this._currentJpeg.length;
         this._frameDirty = false;
         if (this._postConnectFullLeft > 0) this._postConnectFullLeft--;
         this._lastFullJpegSentAt = now;
@@ -565,7 +620,7 @@ class PwLinkStreamer extends EventEmitter {
         if (this._pendingReqs.length > 0 && !this._waitingDrain && this._currentJpeg) {
           this._trySendFrame();
         }
-      }, 15);
+      }, 100);
     });
 
     srv.on('error', (err) => {

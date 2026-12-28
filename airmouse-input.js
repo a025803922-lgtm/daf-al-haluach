@@ -287,7 +287,7 @@ function createAirMouseInput({
       lastCursor = { x: msg.x, y: msg.y };
       const now = Date.now();
       const elapsed = now - lastMoveDispatchedAt;
-      if (elapsed >= 32) {
+      if (elapsed >= 4) {
         cancelPendingMove();
         dispatchMove(msg.x, msg.y);
       } else {
@@ -296,7 +296,7 @@ function createAirMouseInput({
           pendingMoveTimer = setTimeout(() => {
             pendingMoveTimer = null;
             flushPendingMove();
-          }, Math.max(4, 32 - elapsed));
+          }, Math.max(2, 4 - elapsed));
           if (pendingMoveTimer.unref) pendingMoveTimer.unref();
         }
       }

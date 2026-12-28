@@ -26,6 +26,13 @@ if (IS_SMOKE_TEST) {
   app.setPath('userData', path.join(require('os').tmpdir(), 'cp-smoke-' + Date.now()));
 }
 const APP_VERSION = require('./package.json').version || '1.0.0';
+const PROJECTOR_MIN_INTERVAL_MS = 36;
+const TARGET_FPS = 40;
+const MIN_PAINT_INTERVAL_MS = 16;
+const MOTION_WINDOW_MS = 450;
+const MOTION_HEAVY_BYTES = 68 * 1024;
+const MOTION_CAP_BYTES = 80 * 1024;
+const SETTLE_DELAY_MS = 350;
 const { ICON_PNG } = require('./paths');
 
 protocol.registerSchemesAsPrivileged([
@@ -64,6 +71,12 @@ let pendingPaintImage = null;
 let adaptiveQuality = null;
 let fastResetCooldownUntil = 0;
 let qualityHoldUntil = 0;
+let lastFullQBytes = 0;
+let lastMotionAt = 0;
+let adaptiveMotionQ = null;
+let avgEncodeMs = 12;
+let motionSettleTimer = null;
+let pendingSettleImage = null;
 let lastBridgeSetPosAt = 0;
 let paintEvents = 0;
 let lastDropReason = 'waiting for first paint';
@@ -230,7 +243,15 @@ function createWhiteboardWindow() {
     if (!targetUrl.startsWith('app://')) e.preventDefault();
   });
 
-  const processImage = (image) => {
+  const clearMotionSettle = () => {
+    if (motionSettleTimer) {
+      clearTimeout(motionSettleTimer);
+      motionSettleTimer = null;
+    }
+    pendingSettleImage = null;
+  };
+
+  const processImage = (image, opts = {}) => {
     if (!image || image.isEmpty()) {
       lastDropReason = 'empty image';
       return;
@@ -243,50 +264,91 @@ function createWhiteboardWindow() {
       return;
     }
 
+    const now = Date.now();
+    lastPaintAt = now;
+
     let outImg = image;
     if (sz.width !== expectedW || sz.height !== expectedH) {
-      outImg = image.resize({ width: expectedW, height: expectedH, quality: 'best' });
+      outImg = image.resize({ width: expectedW, height: expectedH, quality: 'good' });
       const rsz = outImg.getSize();
       if (rsz.width !== expectedW || rsz.height !== expectedH) {
         outImg = nativeImage.createFromBitmap(image.toBitmap(), {
           width: sz.width,
           height: sz.height,
           scaleFactor: 1.0,
-        }).resize({ width: expectedW, height: expectedH, quality: 'best' });
+        }).resize({ width: expectedW, height: expectedH, quality: 'good' });
       }
     }
-
-    const now = Date.now();
-    lastPaintAt = now;
 
     const quality = Math.max(40, Math.min(100, Number(config.projector.jpegQuality) || 85));
-    const MAX_SAFE_JPEG_BYTES = 165 * 1024;
-    let q = adaptiveQuality !== null ? Math.min(quality, adaptiveQuality) : quality;
-    const startQ = q;
-    let jpg = outImg.toJPEG(q);
-    let steppedDown = false;
-    while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 38) {
-      const step = jpg.length > MAX_SAFE_JPEG_BYTES * 1.35 ? 14 : 8;
-      q = Math.max(38, q - step);
+    const baseQ = adaptiveQuality !== null ? Math.min(quality, adaptiveQuality) : quality;
+    const forceFull = Boolean(opts && opts.forceFullQuality);
+    if (!forceFull && motionSettleTimer) {
+      clearTimeout(motionSettleTimer);
+      motionSettleTimer = null;
+    }
+    const isMotion = !forceFull && (now - lastMotionAt < MOTION_WINDOW_MS) && lastFullQBytes > MOTION_HEAVY_BYTES;
+    if (!forceFull) {
+      lastMotionAt = now;
+    }
+
+    let q = baseQ;
+    let jpg;
+    const tEnc0 = Date.now();
+    if (isMotion) {
+      const initialQ = Math.max(60, Math.min(baseQ - 18, 66));
+      q = adaptiveMotionQ !== null ? Math.min(baseQ, adaptiveMotionQ) : initialQ;
       jpg = outImg.toJPEG(q);
-      steppedDown = true;
-    }
-    if (startQ < quality || steppedDown) {
-      if (jpg.length > MAX_SAFE_JPEG_BYTES || steppedDown) {
-        adaptiveQuality = q;
-        if (steppedDown) qualityHoldUntil = now + 3000;
-      } else if (now < Math.max(fastResetCooldownUntil, qualityHoldUntil)) {
-        adaptiveQuality = q;
-      } else if (jpg.length < 90 * 1024) {
-        adaptiveQuality = quality;
-      } else if (jpg.length < 130 * 1024) {
-        adaptiveQuality = Math.min(quality, q + 5);
-      } else {
-        adaptiveQuality = q;
+      if (jpg.length > MOTION_CAP_BYTES && q > 58) {
+        q = Math.max(58, q - 6);
+        jpg = outImg.toJPEG(q);
+        adaptiveMotionQ = q;
+      } else if (adaptiveMotionQ !== null && jpg.length < 64 * 1024 && adaptiveMotionQ < initialQ) {
+        adaptiveMotionQ = Math.min(initialQ, adaptiveMotionQ + 4);
       }
+      pendingSettleImage = outImg;
+      motionSettleTimer = setTimeout(() => {
+        motionSettleTimer = null;
+        const img = pendingSettleImage;
+        pendingSettleImage = null;
+        if (img && whiteboardWin && !whiteboardWin.isDestroyed()) {
+          processImage(img, { forceFullQuality: true });
+        }
+      }, SETTLE_DELAY_MS);
     } else {
-      adaptiveQuality = null;
+      clearMotionSettle();
+      adaptiveMotionQ = null;
+      const MAX_SAFE_JPEG_BYTES = 165 * 1024;
+      const startQ = q;
+      jpg = outImg.toJPEG(q);
+      let steppedDown = false;
+      while (jpg.length > MAX_SAFE_JPEG_BYTES && q > 38) {
+        const step = jpg.length > MAX_SAFE_JPEG_BYTES * 1.35 ? 14 : 8;
+        q = Math.max(38, q - step);
+        jpg = outImg.toJPEG(q);
+        steppedDown = true;
+      }
+      if (startQ < quality || steppedDown) {
+        if (jpg.length > MAX_SAFE_JPEG_BYTES || steppedDown) {
+          adaptiveQuality = q;
+          if (steppedDown) qualityHoldUntil = now + 3000;
+        } else if (now < Math.max(fastResetCooldownUntil, qualityHoldUntil)) {
+          adaptiveQuality = q;
+        } else if (jpg.length < 90 * 1024) {
+          adaptiveQuality = quality;
+        } else if (jpg.length < 130 * 1024) {
+          adaptiveQuality = Math.min(quality, q + 5);
+        } else {
+          adaptiveQuality = q;
+        }
+      } else {
+        adaptiveQuality = null;
+      }
+      if (jpg.length >= 1000) {
+        lastFullQBytes = jpg.length;
+      }
     }
+    avgEncodeMs = Math.max(6, Math.min(22, avgEncodeMs * 0.75 + (Date.now() - tEnc0) * 0.25));
     if (jpg.length < 1000) {
       lastDropReason = `tiny jpeg (${jpg.length}B)`;
       return;
@@ -329,20 +391,24 @@ function createWhiteboardWindow() {
       if (streamer && !streamer._currentJpeg) {
         streamer._log(`[DIAG v2] capturePage fallback got ${s.width}x${s.height}`);
       }
-      processImage(img);
+      processImage(img, { forceFullQuality: true });
     }).catch((err) => {
       lastDropReason = `capturePage error: ${err.message}`;
       if (streamer) streamer._log(`[DIAG v2] ${lastDropReason}`);
     });
   };
 
-  whiteboardWin.webContents.setFrameRate(15);
+  whiteboardWin.webContents.setFrameRate(TARGET_FPS);
   whiteboardWin.webContents.on('paint', (_event, _dirty, image) => {
     paintEvents++;
     if (!image || image.isEmpty()) return;
     const now = Date.now();
     const elapsed = now - lastPaintAt;
-    if (elapsed < 65) {
+    const paintWait = Math.max(0, MIN_PAINT_INTERVAL_MS - elapsed);
+    const streamWait = (streamer && streamer.getStatus().connected && !projectorFrozen) ? streamer.msUntilReady() : 0;
+    const leadMs = Math.round(avgEncodeMs);
+    const deferMs = Math.max(paintWait, streamWait > leadMs + 3 ? Math.min(60, streamWait - leadMs) : 0);
+    if (deferMs > 0) {
       pendingPaintImage = image;
       if (!pendingCaptureTimer) {
         pendingCaptureTimer = setTimeout(() => {
@@ -352,7 +418,7 @@ function createWhiteboardWindow() {
           if (img && whiteboardWin && !whiteboardWin.isDestroyed()) {
             processImage(img);
           }
-        }, Math.max(10, 65 - elapsed));
+        }, Math.max(4, deferMs));
       }
       return;
     }
@@ -369,7 +435,7 @@ function createWhiteboardWindow() {
     for (const delay of [400, 1500]) {
       setTimeout(() => {
         if (lastPaintAt === 0 && whiteboardWin && !whiteboardWin.isDestroyed()) {
-          whiteboardWin.webContents.capturePage().then(processImage).catch(() => {});
+          whiteboardWin.webContents.capturePage().then((img) => processImage(img, { forceFullQuality: true })).catch(() => {});
         }
       }, delay);
     }
@@ -506,6 +572,13 @@ function registerIPC() {
       adaptiveQuality = null;
       fastResetCooldownUntil = 0;
       qualityHoldUntil = 0;
+      lastFullQBytes = 0;
+      adaptiveMotionQ = null;
+      if (motionSettleTimer) {
+        clearTimeout(motionSettleTimer);
+        motionSettleTimer = null;
+      }
+      pendingSettleImage = null;
     }
     if (whiteboardWin && !whiteboardWin.isDestroyed() && (config.projector.width !== prevW || config.projector.height !== prevH)) {
       whiteboardWin.setContentSize(Number(config.projector.width) || 1280, Number(config.projector.height) || 800);
@@ -713,7 +786,7 @@ app.whenReady().then(() => {
     if (streamer) streamer._log('Windows unlocked — AirMouse re-synced');
   });
 
-  streamer = new PwLinkStreamer(config.projector);
+  streamer = new PwLinkStreamer({ ...config.projector, minFullIntervalMs: PROJECTOR_MIN_INTERVAL_MS });
   streamer.on('status', (st) => {
     pushControlEvent('control:projector-status', st);
     pushWhiteboardEvent('whiteboard:projector-status', st);
@@ -747,8 +820,9 @@ app.whenReady().then(() => {
       adaptiveQuality = nextQ;
     }
     fastResetCooldownUntil = Date.now() + 20000;
+    const nextIntervalMs = streamer.stepBackPacing(15, 75);
     if (streamer) {
-      streamer._log(`Stepping JPEG quality down to Q${adaptiveQuality || nextQ} after fast disconnect (${reason})`);
+      streamer._log(`Stepping JPEG quality down to Q${adaptiveQuality || nextQ} and pacing to ${nextIntervalMs}ms after fast disconnect (${reason})`);
     }
     if (triggerWhiteboardCapture) triggerWhiteboardCapture();
   });
@@ -788,6 +862,11 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (motionSettleTimer) {
+    clearTimeout(motionSettleTimer);
+    motionSettleTimer = null;
+  }
+  pendingSettleImage = null;
   lockScreen.unlock();
   if (sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)) {
     powerSaveBlocker.stop(sleepBlockerId);

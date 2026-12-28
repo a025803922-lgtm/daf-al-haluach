@@ -9,6 +9,7 @@ Communicates over stdin/stdout JSON lines identical to AirMouseBridge.exe.
 import fcntl
 import glob
 import json
+import math
 import os
 import select
 import struct
@@ -17,13 +18,24 @@ import threading
 import time
 
 EVIOCGRAB = 0x40044590
+EV_SYN = 0x00
 EV_KEY = 0x01
+SYN_REPORT = 0
 EV_REL = 0x02
 
 REL_X = 0
 REL_Y = 1
 REL_HWHEEL = 6
 REL_WHEEL = 8
+
+EMIT_INTERVAL = 0.006
+PREC_MIN_GAIN = 0.50
+PREC_RAMP_COUNTS = 4.5
+SMOOTH_MIN_ALPHA = 0.88
+SMOOTH_MAX_ALPHA = 1.0
+SMOOTH_RAMP_PX = 4.0
+SMOOTH_SETTLE_EPS = 0.2
+CLICK_SYNC_RADIUS_PX = 6.0
 
 INPUT_EVENT_FMT = "llHHi"
 INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
@@ -99,11 +111,19 @@ class LinuxAirMouseBridge:
         self.capture_any = False
         self.config_dirty = True
 
+        self.pkt_dx = 0
+        self.pkt_dy = 0
+        self.raw_cx = 640.0
+        self.raw_cy = 400.0
         self.cx = 640.0
         self.cy = 400.0
         self.last_emit_x = -1
         self.last_emit_y = -1
         self.last_move_emit = 0.0
+        self.last_smooth_ts = 0.0
+        self.move_pending = False
+        self.force_device_emit = False
+        self._last_devices_json = None
 
         self.open_fds = {}  # fd -> dict(path, vid_pid, kind, is_target, grabbed)
         self.target_present = False
@@ -171,7 +191,7 @@ class LinuxAirMouseBridge:
             })
         return found
 
-    def emit_devices(self, devs=None):
+    def emit_devices(self, devs=None, force=False):
         if devs is None:
             devs = self.scan_sysfs_devices()
         seen = set()
@@ -184,6 +204,10 @@ class LinuxAirMouseBridge:
                 continue
             seen.add(key)
             out.append({"kind": d["kind"], "vidPid": d["vidPid"], "path": d["path"]})
+        sig = json.dumps(out, separators=(",", ":"))
+        if not force and sig == self._last_devices_json:
+            return
+        self._last_devices_json = sig
         self.emit({"type": "devices", "devices": out})
 
     def _close_fd(self, fd):
@@ -204,7 +228,7 @@ class LinuxAirMouseBridge:
         for fd in list(self.open_fds.keys()):
             self._close_fd(fd)
 
-    def sync_devices(self, force_status=False):
+    def sync_devices(self, force_status=False, force_devices=False):
         with self.lock:
             target_vp = self.target_vid_pid.upper()
             want_isolate = self.isolate and not self.capture_any
@@ -277,49 +301,87 @@ class LinuxAirMouseBridge:
                 "grabbed": grabbed,
             }
 
-        self.emit_devices(devs)
+        self.emit_devices(devs, force=force_status or force_devices)
 
     def _emit_move_if_ready(self, force=False):
+        now = time.monotonic()
+        if not force and (now - self.last_move_emit) < EMIT_INTERVAL:
+            return
         with self.lock:
+            ex = self.raw_cx - self.cx
+            ey = self.raw_cy - self.cy
+            dist = math.hypot(ex, ey)
+            if dist <= SMOOTH_SETTLE_EPS:
+                self.cx = self.raw_cx
+                self.cy = self.raw_cy
+                self.move_pending = False
+            else:
+                base_alpha = SMOOTH_MIN_ALPHA + (SMOOTH_MAX_ALPHA - SMOOTH_MIN_ALPHA) * min(1.0, dist / SMOOTH_RAMP_PX)
+                dt = EMIT_INTERVAL if self.last_smooth_ts <= 0.0 else min(0.05, max(0.004, now - self.last_smooth_ts))
+                alpha = 1.0 - (1.0 - base_alpha) ** (dt / EMIT_INTERVAL)
+                self.cx += ex * alpha
+                self.cy += ey * alpha
+                if math.hypot(self.raw_cx - self.cx, self.raw_cy - self.cy) <= SMOOTH_SETTLE_EPS:
+                    self.cx = self.raw_cx
+                    self.cy = self.raw_cy
+                    self.move_pending = False
+                else:
+                    self.move_pending = True
+            self.last_smooth_ts = now
             ix = int(round(self.cx))
             iy = int(round(self.cy))
-        now = time.monotonic()
-        if not force and (now - self.last_move_emit) < 0.014:
-            return
+        self.last_move_emit = now
         if ix == self.last_emit_x and iy == self.last_emit_y:
             return
         self.last_emit_x = ix
         self.last_emit_y = iy
-        self.last_move_emit = now
         self.emit({"type": "move", "x": ix, "y": iy})
 
     def handle_event(self, info, ev_type, code, value):
         is_target = info["is_target"]
         vid_pid = info["vid_pid"]
 
+        if ev_type == EV_SYN:
+            if code == SYN_REPORT:
+                if is_target and (self.pkt_dx != 0 or self.pkt_dy != 0):
+                    with self.lock:
+                        dx = self.pkt_dx
+                        dy = self.pkt_dy
+                        self.pkt_dx = 0
+                        self.pkt_dy = 0
+                        mag = math.hypot(dx, dy)
+                        gain = PREC_MIN_GAIN + (1.0 - PREC_MIN_GAIN) * min(
+                            1.0, max(0.0, (mag - 1.0) / (PREC_RAMP_COUNTS - 1.0))
+                        )
+                        scale = self.sensitivity * gain
+                        self.raw_cx = max(0.0, min(float(self.width - 1), self.raw_cx + dx * scale))
+                        self.raw_cy = max(0.0, min(float(self.height - 1), self.raw_cy + dy * scale))
+                    if not self.move_pending and self.last_smooth_ts <= 0.0:
+                        self.last_smooth_ts = time.monotonic() - EMIT_INTERVAL
+                    self.move_pending = True
+                if self.move_pending:
+                    self._emit_move_if_ready()
+            return
+
         if ev_type == EV_REL:
             if not is_target:
                 return
             with self.lock:
-                sens = self.sensitivity
-                w = self.width
-                h = self.height
                 if code == REL_X:
-                    self.cx = max(0.0, min(float(w - 1), self.cx + value * sens))
+                    self.pkt_dx += value
                     moved = True
                 elif code == REL_Y:
-                    self.cy = max(0.0, min(float(h - 1), self.cy + value * sens))
+                    self.pkt_dy += value
                     moved = True
                 else:
                     moved = False
                 ix = int(round(self.cx))
                 iy = int(round(self.cy))
-            if moved:
-                self._emit_move_if_ready()
-            elif code == REL_WHEEL and value != 0:
-                self.emit({"type": "wheel", "delta": int(value) * 120, "x": ix, "y": iy})
-            elif code == REL_HWHEEL and value != 0:
-                self.emit({"type": "hwheel", "delta": int(value) * 120, "x": ix, "y": iy})
+            if not moved:
+                if code == REL_WHEEL and value != 0:
+                    self.emit({"type": "wheel", "delta": int(value) * 120, "x": ix, "y": iy})
+                elif code == REL_HWHEEL and value != 0:
+                    self.emit({"type": "hwheel", "delta": int(value) * 120, "x": ix, "y": iy})
             return
 
         if ev_type == EV_KEY:
@@ -329,10 +391,20 @@ class LinuxAirMouseBridge:
                     return
                 down = value == 1
                 if is_target:
-                    self._emit_move_if_ready(force=True)
                     with self.lock:
+                        self.pkt_dx = 0
+                        self.pkt_dy = 0
                         ix = int(round(self.cx))
                         iy = int(round(self.cy))
+                        if math.hypot(self.raw_cx - self.cx, self.raw_cy - self.cy) <= CLICK_SYNC_RADIUS_PX:
+                            self.raw_cx = self.cx
+                            self.raw_cy = self.cy
+                            self.move_pending = False
+                    if ix != self.last_emit_x or iy != self.last_emit_y:
+                        self.last_emit_x = ix
+                        self.last_emit_y = iy
+                        self.last_move_emit = time.monotonic()
+                        self.emit({"type": "move", "x": ix, "y": iy})
                     self.emit({"type": "button", "button": btn, "down": down, "x": ix, "y": iy})
                 elif self.capture_any and down and btn == "left":
                     self.emit({"type": "device_detected", "kind": "mouse", "vidPid": vid_pid})
@@ -382,13 +454,22 @@ class LinuxAirMouseBridge:
                 if name == "listDevices":
                     with self.lock:
                         self.config_dirty = True
+                        self.force_device_emit = True
                     continue
                 if name == "setPos":
                     with self.lock:
                         if "x" in cmd:
-                            self.cx = max(0.0, min(float(self.width - 1), float(cmd["x"])))
+                            nx = max(0.0, min(float(self.width - 1), float(cmd["x"])))
+                            self.raw_cx = nx
+                            self.cx = nx
                         if "y" in cmd:
-                            self.cy = max(0.0, min(float(self.height - 1), float(cmd["y"])))
+                            ny = max(0.0, min(float(self.height - 1), float(cmd["y"])))
+                            self.raw_cy = ny
+                            self.cy = ny
+                        self.pkt_dx = 0
+                        self.pkt_dy = 0
+                        self.move_pending = False
+                        self.last_smooth_ts = 0.0
                     continue
                 if name == "config":
                     with self.lock:
@@ -408,6 +489,8 @@ class LinuxAirMouseBridge:
                             self.isolate = bool(cmd["isolate"])
                         if "captureAny" in cmd:
                             self.capture_any = bool(cmd["captureAny"])
+                        self.raw_cx = max(0.0, min(float(self.width - 1), self.raw_cx))
+                        self.raw_cy = max(0.0, min(float(self.height - 1), self.raw_cy))
                         self.cx = max(0.0, min(float(self.width - 1), self.cx))
                         self.cy = max(0.0, min(float(self.height - 1), self.cy))
                         self.config_dirty = True
@@ -436,21 +519,30 @@ class LinuxAirMouseBridge:
                 now = time.monotonic()
                 with self.lock:
                     need_scan = self.config_dirty
+                    want_force_devices = self.force_device_emit
                     self.config_dirty = False
-                if need_scan or (now - last_scan >= 1.5):
+                    self.force_device_emit = False
+                idle_for_scan = (not self.move_pending) and ((now - self.last_move_emit) >= 0.5)
+                if need_scan or ((now - last_scan >= 1.5) and idle_for_scan):
                     last_scan = now
-                    self.sync_devices(force_status=False)
+                    self.sync_devices(force_status=False, force_devices=want_force_devices)
 
                 fds = list(self.open_fds.keys())
                 if not fds:
                     time.sleep(0.08)
                     continue
 
+                if self.move_pending:
+                    timeout = max(0.002, EMIT_INTERVAL - (time.monotonic() - self.last_move_emit))
+                else:
+                    timeout = 0.1
                 try:
-                    readable, _, _ = select.select(fds, [], [], 0.1)
+                    readable, _, _ = select.select(fds, [], [], timeout)
                 except (OSError, ValueError):
                     last_scan = 0.0
                     continue
+                if not readable and self.move_pending:
+                    self._emit_move_if_ready()
 
                 for fd in readable:
                     info = self.open_fds.get(fd)

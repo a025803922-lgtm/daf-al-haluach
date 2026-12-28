@@ -224,6 +224,110 @@ async function waitFor(cond, ms, label) {
     projector.close();
   }
 
+  // 5. Precise _paceTimer delivery & stepBackPacing()
+  {
+    const ctrlPort = 45504;
+    const rfbPort = 45801;
+    const timers = [];
+    const projector = await startFakeProjector({
+      ctrlPort,
+      rfbPort,
+      dialbackDelayMs: 40,
+      onDialback: (back) => {
+        let started = false;
+        back.on('data', () => {
+          if (!started) {
+            started = true;
+            back.write(makeFbUpdateReq(0));
+            const t = setInterval(() => {
+              if (!back.destroyed) back.write(makeFbUpdateReq(1));
+            }, 15);
+            timers.push(t);
+          }
+        });
+        back.on('close', () => {
+          for (const t of timers) clearInterval(t);
+        });
+      },
+    });
+    const st = new PwLinkStreamer({
+      host: '127.0.0.1',
+      ctrlPort,
+      rfbPort,
+      dialbackTimeoutMs: 2000,
+      minFullIntervalMs: 40,
+      stallTimeoutMs: 5000,
+    });
+    const frameA = Buffer.from(FAKE_JPEG);
+    const frameB = Buffer.from(FAKE_JPEG);
+    frameB[100] = 0x55;
+    st.setFrame(frameA, 85);
+    st.start();
+    await waitFor(() => st.getStatus().stats.frames >= 1, 2000, 'pace test first frame');
+    // Immediately sync _lastFullJpegSentAt = Date.now() so the test verifies _paceTimer fires near 40ms
+    const t0 = Date.now();
+    st._lastFullJpegSentAt = t0;
+    st.setFrame(frameB, 85);
+    await new Promise((resolve, reject) => {
+      const check = setInterval(() => {
+        if (st.getStatus().stats.frames >= 2) {
+          clearInterval(check);
+          resolve();
+        } else if (Date.now() - t0 > 500) {
+          clearInterval(check);
+          reject(new Error('timeout waiting for pace test second frame'));
+        }
+      }, 4);
+    });
+    const dt = Date.now() - t0;
+    assert.ok(dt >= 35 && dt < 90, `expected _paceTimer to fire near 40ms, got ${dt}ms`);
+
+    // stepBackPacing clamps to maxMs and reconnectNow resets to _baseMinFullIntervalMs
+    assert.strictEqual(st.stepBackPacing(15, 75), 55);
+    assert.strictEqual(st.stepBackPacing(15, 75), 70);
+    assert.strictEqual(st.stepBackPacing(15, 75), 75);
+    assert.strictEqual(st.stepBackPacing(15, 75), 75);
+    st.reconnectNow();
+    assert.strictEqual(st.minFullIntervalMs, 40, 'reconnectNow must reset pacing to base interval');
+
+    for (const t of timers) clearInterval(t);
+    st.stop();
+    projector.close();
+  }
+
+  // 6. Byte-rate pacing (maxBytesPerMs) & msUntilReady()
+  {
+    const st = new PwLinkStreamer({ host: '127.0.0.1', minFullIntervalMs: 36, maxBytesPerMs: 1560 });
+    st._connected = true;
+    st._rfbSocket = { destroyed: false, writableLength: 0 };
+    st._pendingReqs = [{ incremental: 1 }];
+    st._lastFullJpegSentAt = Date.now();
+
+    // Small frame (48 KB -> 31ms) stays at minFullIntervalMs (36ms)
+    st._lastSentBytes = 48000;
+    assert.strictEqual(st._getEffectiveMinIntervalMs(), 36);
+    assert.ok(st.msUntilReady() > 0 && st.msUntilReady() <= 36);
+
+    // Large frame (93.6 KB -> 60ms) extends pacing interval to 60ms
+    st._lastSentBytes = 93600;
+    assert.strictEqual(st._getEffectiveMinIntervalMs(), 60);
+    assert.ok(st.msUntilReady() >= 45 && st.msUntilReady() <= 60);
+
+    // Regression: msUntilReady() must still respect paceWait when _pendingReqs is empty
+    st._pendingReqs = [];
+    const waitNoReq = st.msUntilReady();
+    assert.ok(waitNoReq >= 45 && waitNoReq <= 60, `expected msUntilReady() >= 45 with empty _pendingReqs, got ${waitNoReq}`);
+
+    // Huge frame clamps byte interval at 65ms
+    st._pendingReqs = [{ incremental: 1 }];
+    st._lastSentBytes = 250000;
+    assert.strictEqual(st._getEffectiveMinIntervalMs(), 65);
+
+    // Resetting session clears _lastSentBytes
+    st._teardownSession();
+    assert.strictEqual(st._lastSentBytes, 0);
+  }
+
   console.log('STREAMER RECONNECT TESTS PASSED!');
   process.exit(0);
 })().catch((err) => {

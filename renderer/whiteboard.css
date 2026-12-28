@@ -1307,6 +1307,7 @@ body.theme-light .ws-step-val {
   z-index: 9999;
   margin-left: -4px;
   margin-top: -2px;
+  will-change: transform;
 }
 
 .whiteboard-cursor.clicking svg path:first-child {

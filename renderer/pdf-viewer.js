@@ -143,10 +143,19 @@ export class PdfViewer {
   _setupPan() {
     let dragging = false;
     let startX = 0, startY = 0, startL = 0, startT = 0;
+    let pendingX = 0, pendingY = 0, hasPending = false, panRaf = 0;
+
+    const applyPan = () => {
+      if (!hasPending) return;
+      hasPending = false;
+      this.scrollEl.scrollLeft = startL - (pendingX - startX);
+      this.scrollEl.scrollTop = startT - (pendingY - startY);
+    };
 
     this.scrollEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || this.highlightMode) return;
       dragging = true;
+      hasPending = false;
       startX = e.clientX;
       startY = e.clientY;
       startL = this.scrollEl.scrollLeft;
@@ -155,11 +164,23 @@ export class PdfViewer {
 
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      this.scrollEl.scrollLeft = startL - (e.clientX - startX);
-      this.scrollEl.scrollTop = startT - (e.clientY - startY);
+      pendingX = e.clientX;
+      pendingY = e.clientY;
+      hasPending = true;
+      if (panRaf) return;
+      panRaf = requestAnimationFrame(() => {
+        panRaf = 0;
+        applyPan();
+      });
     });
 
     window.addEventListener('pointerup', () => {
+      if (!dragging) return;
+      if (panRaf) {
+        cancelAnimationFrame(panRaf);
+        panRaf = 0;
+      }
+      applyPan();
       dragging = false;
     });
   }
@@ -707,6 +728,7 @@ export class PdfViewer {
     }
     nikkudLayer.innerHTML = '';
 
+    let hasHighlightEls = false;
     for (const h of this.highlights) {
       if (h.page !== pageNum) continue;
       if (h.kind === 'nikkud') {
@@ -750,8 +772,10 @@ export class PdfViewer {
         el.style.width = `${w}px`;
         el.style.height = `${hh}px`;
         layer.appendChild(el);
+        hasHighlightEls = true;
       }
     }
+    layer.style.display = hasHighlightEls ? '' : 'none';
   }
 
   setHighlightTool(tool) {
@@ -884,18 +908,23 @@ export class PdfViewer {
   }
 
   _setupScrollTrack() {
+    let scrollTrackRaf = 0;
     this.scrollEl.addEventListener('scroll', () => {
-      if (!this.slots.length) return;
-      const midY = this.scrollEl.scrollTop + this.scrollEl.clientHeight * 0.4;
-      let best = 1;
-      for (let i = 0; i < this.slots.length; i++) {
-        const el = this.slots[i];
-        if (el.offsetTop <= midY) best = i + 1;
-      }
-      if (best !== this.currentPage) {
-        this.currentPage = best;
-        this.onChange(this.getState());
-      }
+      if (!this.slots.length || scrollTrackRaf) return;
+      scrollTrackRaf = requestAnimationFrame(() => {
+        scrollTrackRaf = 0;
+        if (!this.slots.length) return;
+        const midY = this.scrollEl.scrollTop + this.scrollEl.clientHeight * 0.4;
+        let best = 1;
+        for (let i = 0; i < this.slots.length; i++) {
+          const el = this.slots[i];
+          if (el.offsetTop <= midY) best = i + 1;
+        }
+        if (best !== this.currentPage) {
+          this.currentPage = best;
+          this.onChange(this.getState());
+        }
+      });
     });
   }
 
