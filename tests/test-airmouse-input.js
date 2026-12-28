@@ -250,6 +250,25 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
     assert.strictEqual(w5.wakes.length, 0, 'single Shift+F5 press must not wake');
     w5.air.handleBridgeMessage(key(27));  // Esc (alternated code from same presenter button)
     assert.strictEqual(w5.wakes.length, 1, 'alternating presenter keys within window must wake in Any Button mode');
+
+    // 6. Custom captured wakeVKey=116 (F5) matches alternating Shift+F5 <-> Esc double-press
+    const w6 = setup({ wakeProjectorEnabled: true, wakeGesture: 'double', wakeVKey: 116 }, { isProjectorConnected: () => false });
+    w6.air.handleBridgeMessage(key(16));
+    w6.air.handleBridgeMessage(key(116));
+    w6.air.handleBridgeMessage({ type: 'key', down: false, vkey: 116, fromAirMouse: true });
+    w6.air.handleBridgeMessage({ type: 'key', down: false, vkey: 16, fromAirMouse: true });
+    assert.strictEqual(w6.wakes.length, 0);
+    w6.air.handleBridgeMessage(key(27));
+    assert.strictEqual(w6.wakes.length, 1, 'custom wakeVKey=116 must match alternating Esc double-press');
+
+    // 7. Mis-captured modifier wakeVKey=16 (Shift) auto-recovers to Any Button mode and still wakes
+    const w7 = setup({ wakeProjectorEnabled: true, wakeGesture: 'double', wakeVKey: 16 }, { isProjectorConnected: () => false });
+    w7.air.handleBridgeMessage(key(16));
+    w7.air.handleBridgeMessage(key(116));
+    w7.air.handleBridgeMessage({ type: 'key', down: false, vkey: 116, fromAirMouse: true });
+    w7.air.handleBridgeMessage({ type: 'key', down: false, vkey: 16, fromAirMouse: true });
+    w7.air.handleBridgeMessage(key(27));
+    assert.strictEqual(w7.wakes.length, 1, 'mis-captured Shift wakeVKey=16 must auto-recover and wake');
   }
 
   // Fullscreen button: single press toggles fullscreen; double press toggles projector Blank Screen

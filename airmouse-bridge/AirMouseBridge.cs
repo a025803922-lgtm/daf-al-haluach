@@ -59,11 +59,22 @@ namespace AirMouseBridge
         public const ushort RI_KEY_BREAK = 0x0001;
         public const ushort MOUSE_MOVE_ABSOLUTE = 0x01;
 
+        public const int VK_RETURN = 0x0D;
+        public const int VK_ESCAPE = 0x1B;
+        public const int VK_PRIOR = 0x21;
+        public const int VK_NEXT = 0x22;
+        public const int VK_F5 = 0x74;
+        public const int VK_BROWSER_BACK = 0xA6;
+        public const int VK_BROWSER_FORWARD = 0xA7;
+        public const int VK_BROWSER_HOME = 0xAC;
         public const int VK_VOLUME_MUTE = 0xAD;
         public const int VK_VOLUME_DOWN = 0xAE;
         public const int VK_VOLUME_UP = 0xAF;
-        public const int VK_BROWSER_BACK = 0xA6;
-        public const int VK_BROWSER_HOME = 0xAC;
+        public const int VK_MEDIA_NEXT_TRACK = 0xB0;
+        public const int VK_MEDIA_PREV_TRACK = 0xB1;
+        public const int VK_MEDIA_STOP = 0xB2;
+        public const int VK_MEDIA_PLAY_PAUSE = 0xB3;
+        public const int VK_LAUNCH_MEDIA_SELECT = 0xB5;
         public const uint KEYEVENTF_KEYUP = 0x0002;
 
         public delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -208,6 +219,7 @@ namespace AirMouseBridge
         private bool _swallowedRDown = false;
         private bool _swallowedMDown = false;
         private bool _swallowedXDown = false;
+        private readonly HashSet<int> _swallowedKeys = new HashSet<int>();
 
         private IntPtr _mouseHook = IntPtr.Zero;
         private IntPtr _kbdHook = IntPtr.Zero;
@@ -331,6 +343,7 @@ namespace AirMouseBridge
             _swallowedRDown = false;
             _swallowedMDown = false;
             _swallowedXDown = false;
+            _swallowedKeys.Clear();
         }
 
         private static void ReleaseModifiers()
@@ -418,13 +431,42 @@ namespace AirMouseBridge
         {
             if (nCode >= 0 && _isolate)
             {
+                int msg = wParam.ToInt32();
+                bool isUp = msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP;
+                bool isDown = msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN;
                 Native.KBDLLHOOKSTRUCT kb = (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.KBDLLHOOKSTRUCT));
                 int vk = (int)kb.vkCode;
-                // Strictly swallow ONLY dedicated media/remote keys so normal PC typing & modifiers (Ctrl/Shift/Alt/Win) are NEVER interrupted.
-                if (vk == Native.VK_VOLUME_UP || vk == Native.VK_VOLUME_DOWN ||
-                    vk == Native.VK_BROWSER_BACK || vk == Native.VK_BROWSER_HOME)
+
+                // Always swallow dedicated media/browser remote keys while isolated so they never trigger PC audio/media players.
+                if (vk == Native.VK_VOLUME_MUTE || vk == Native.VK_VOLUME_DOWN || vk == Native.VK_VOLUME_UP ||
+                    vk == Native.VK_MEDIA_NEXT_TRACK || vk == Native.VK_MEDIA_PREV_TRACK ||
+                    vk == Native.VK_MEDIA_STOP || vk == Native.VK_MEDIA_PLAY_PAUSE ||
+                    vk == Native.VK_LAUNCH_MEDIA_SELECT ||
+                    vk == Native.VK_BROWSER_BACK || vk == Native.VK_BROWSER_FORWARD || vk == Native.VK_BROWSER_HOME)
                 {
                     return (IntPtr)1;
+                }
+
+                // Swallow ONLY AirMouse-originated remote navigation keys (never normal PC keyboard typing or modifiers).
+                if (vk == Native.VK_RETURN || vk == Native.VK_ESCAPE ||
+                    vk == Native.VK_PRIOR || vk == Native.VK_NEXT || vk == Native.VK_F5)
+                {
+                    if (isUp)
+                    {
+                        if (_swallowedKeys.Remove(vk)) return (IntPtr)1;
+                        return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                    }
+                    if (isDown)
+                    {
+                        long now = _clock.ElapsedMilliseconds;
+                        long airKeyAge = now - Interlocked.Read(ref _lastAirMouseKeyTick);
+                        long otherKeyAge = now - Interlocked.Read(ref _lastOtherKeyTick);
+                        if (airKeyAge < 80 && otherKeyAge > 250)
+                        {
+                            _swallowedKeys.Add(vk);
+                            return (IntPtr)1;
+                        }
+                    }
                 }
             }
             return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);

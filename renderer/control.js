@@ -829,8 +829,10 @@ api.onAirMouseEvent(async (ev) => {
   els.amEventLog.textContent = evLines.join('\n');
   els.amEventLog.scrollTop = els.amEventLog.scrollHeight;
 
+  const MODIFIER_VKS = new Set([16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165]);
+
   if (capturingWake) {
-    if (ev.event === 'key' && ev.vkey) {
+    if (ev.event === 'key' && ev.vkey && !MODIFIER_VKS.has(Number(ev.vkey))) {
       capturingWake = false;
       await api.setAirMouseCaptureMode(false);
       if (els.btnCaptureWake) els.btnCaptureWake.textContent = t('amWakeCaptureBtn');
@@ -853,7 +855,7 @@ api.onAirMouseEvent(async (ev) => {
     }
   }
 
-  if (capturingFs && ev.event === 'key' && ev.vkey) {
+  if (capturingFs && ev.event === 'key' && ev.vkey && !MODIFIER_VKS.has(Number(ev.vkey))) {
     capturingFs = false;
     await api.setAirMouseCaptureMode(false);
     els.btnCaptureFs.textContent = 'Capture Fullscreen Button';

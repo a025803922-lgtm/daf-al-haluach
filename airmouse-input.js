@@ -21,6 +21,14 @@ function createAirMouseInput({
   fsDoubleMs = 380,
 }) {
   const MODIFIER_VKS = new Set([16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165]);
+  const PRESENTER_FS_PAIR = new Set([116, 27]);
+
+  function normalizeWakeId(sig) {
+    if (sig.kind === 'key' && PRESENTER_FS_PAIR.has(Number(sig.code))) {
+      return 'key:presenter-fs';
+    }
+    return `${sig.kind}:${sig.code}`;
+  }
   let lastCursor = { x: 640, y: 400 };
   let airMouseDevices = [];
   let lastZoomAt = 0;
@@ -62,9 +70,10 @@ function createAirMouseInput({
 
   function hasCustomWakeTarget() {
     const am = getConfig()?.airmouse || {};
+    const customVk = Number(am.wakeVKey) || 0;
     return Boolean(
       String(am.wakeButton || '').trim() ||
-      Number(am.wakeVKey) > 0 ||
+      (customVk > 0 && !MODIFIER_VKS.has(customVk)) ||
       Number(am.wakeConsumerUsage) > 0
     );
   }
@@ -79,7 +88,11 @@ function createAirMouseInput({
       const customVk = Number(am.wakeVKey) || 0;
       const customUsage = Number(am.wakeConsumerUsage) || 0;
       if (sig.kind === 'button') return Boolean(customBtn && sig.code === customBtn);
-      if (sig.kind === 'key') return Boolean(customVk > 0 && Number(sig.code) === customVk);
+      if (sig.kind === 'key') {
+        if (customVk <= 0 || MODIFIER_VKS.has(customVk)) return false;
+        if (PRESENTER_FS_PAIR.has(customVk)) return PRESENTER_FS_PAIR.has(Number(sig.code));
+        return Number(sig.code) === customVk;
+      }
       if (sig.kind === 'consumer') return Boolean(customUsage > 0 && Number(sig.code) === customUsage);
       return false;
     }
@@ -102,7 +115,7 @@ function createAirMouseInput({
     if (!matchesWakeTarget(sig)) return;
     const am = getConfig()?.airmouse || {};
     const gesture = am.wakeGesture || 'both';
-    const id = `${sig.kind}:${sig.code}`;
+    const id = normalizeWakeId(sig);
     const now = Date.now();
 
     if (gesture === 'double' || gesture === 'both') {
@@ -131,7 +144,7 @@ function createAirMouseInput({
   }
 
   function handleWakeUp(sig) {
-    const id = `${sig.kind}:${sig.code}`;
+    const id = normalizeWakeId(sig);
     if (wakeLongId === id) {
       clearWakeLong();
     }

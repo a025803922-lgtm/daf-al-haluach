@@ -69,9 +69,9 @@ export const HIGHLIGHT_COLORS = {
   yellow: { swatch: '#ffe600', fill: '#ffee00', boxFill: 'rgba(255, 238, 0, 0.35)', border: '#f5b800', cursor: '#ffee00', text: '#0f172a' },
   green:  { swatch: '#5cff75', fill: '#7aff8e', boxFill: 'rgba(122, 255, 142, 0.32)', border: '#00d93b', cursor: '#7aff8e', text: '#0f172a' },
   blue:   { swatch: '#59d8ff', fill: '#7ee4ff', boxFill: 'rgba(126, 228, 255, 0.32)', border: '#00a6ff', cursor: '#7ee4ff', text: '#0f172a' },
-  pink:   { swatch: '#ff75be', fill: '#ff94cc', boxFill: 'rgba(255, 148, 204, 0.32)', border: '#ff3b9a', cursor: '#ff94cc', text: '#0f172a' },
-  orange: { swatch: '#ffaa33', fill: '#ffbe5c', boxFill: 'rgba(255, 190, 92, 0.32)', border: '#ff8000', cursor: '#ffbe5c', text: '#0f172a' },
-  purple: { swatch: '#cf85ff', fill: '#dda3ff', boxFill: 'rgba(221, 163, 255, 0.32)', border: '#b052ff', cursor: '#dda3ff', text: '#0f172a' },
+  pink:   { swatch: '#ff4d6d', fill: '#ff8fa3', boxFill: 'rgba(255, 143, 163, 0.32)', border: '#ff2e55', cursor: '#ff8fa3', text: '#ffffff' },
+  orange: { swatch: '#ff941a', fill: '#ffca7a', boxFill: 'rgba(255, 202, 122, 0.32)', border: '#ff7b00', cursor: '#ffca7a', text: '#0f172a' },
+  purple: { swatch: '#9d6bff', fill: '#cbb2ff', boxFill: 'rgba(203, 178, 255, 0.32)', border: '#8c4dff', cursor: '#cbb2ff', text: '#ffffff' },
 };
 
 export async function renderPdfThumbnail(arrayBuffer, maxW = 140) {
