@@ -22,6 +22,14 @@ A classroom File Explorer and PDF/Word viewer that streams **directly to a Sony 
 | Scroll | Scroll folders and pages |
 | Fullscreen button | Pure fullscreen PDF (move to the top edge or right-click to restore). Use "Capture Fullscreen Button" in the AirMouse tab to map any remote button |
 
+## Quick start (Ubuntu Linux)
+```bash
+git clone https://github.com/a025803922-lgtm/daf-al-haluach.git
+cd daf-al-haluach
+chmod +x setup-ubuntu.sh && ./setup-ubuntu.sh
+```
+Log out and back in once so the AirMouse `evdev` isolation permissions (`input` group + udev rule) apply, then launch **דף על הלוח** from your Desktop or Application Menu (or `./launch-ubuntu.sh`). Online updates from GitHub work identically on both Windows and Ubuntu.
+
 ## Network setup
 The PC and the projector must be on the **same local network**: the projector connects back to the PC, so a router in between will block it. If the PC uses Wi-Fi for internet and a cable for the projector, give the Ethernet adapter a fixed address on the projector's subnet (for example `10.0.0.50 / 255.255.255.0`, **no gateway**). Allow inbound `TCP 28797` in Windows Firewall (`Allow Projector Firewall Port.bat`, run as administrator).
 

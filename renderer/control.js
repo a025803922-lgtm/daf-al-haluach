@@ -668,7 +668,7 @@ document.getElementById('btn-add-local').addEventListener('click', async () => {
   if (!folder) return;
   const pinned = [...(config.explorer.pinnedFolders || [])];
   if (!pinned.some((p) => p.path === folder)) {
-    pinned.push({ name: folder.split('\\').filter(Boolean).pop() || folder, path: folder });
+    pinned.push({ name: folder.split(/[\\/]/).filter(Boolean).pop() || folder, path: folder });
     config = await api.saveConfig({ explorer: { pinnedFolders: pinned } });
     renderFolderLists();
   }

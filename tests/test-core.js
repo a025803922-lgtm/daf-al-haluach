@@ -79,6 +79,9 @@ async function run() {
   assert.strictEqual(classifyFile('notes.txt', false), 'other');
   assert.strictEqual(isWordFile('C:\\docs\\lesson.DOCX'), true);
   assert.strictEqual(isWordFile('C:\\docs\\lesson.pdf'), false);
+  assert.strictEqual(getParentPath('/home/user/Documents/Gemara'), '/home/user/Documents');
+  assert.strictEqual(getParentPath('/home/user'), '/home');
+  assert.strictEqual(getParentPath('/'), null);
   assert.deepStrictEqual(getEngineOrder('auto'), ['libreoffice', 'word', 'builtin'], 'Auto prefers LibreOffice first');
   assert.deepStrictEqual(getEngineOrder('libreoffice'), ['libreoffice']);
   assert.deepStrictEqual(getEngineOrder('word'), ['word']);

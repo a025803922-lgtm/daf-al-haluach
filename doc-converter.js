@@ -6,11 +6,19 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 
+const IS_WIN = process.platform === 'win32';
 const WORD_EXTS = new Set(['.docx', '.doc', '.rtf', '.odt']);
-const LIBREOFFICE_PATHS = [
-  'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
-  'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
-];
+const LIBREOFFICE_PATHS = IS_WIN
+  ? [
+      'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+      'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+    ]
+  : [
+      '/usr/bin/soffice',
+      '/usr/bin/libreoffice',
+      '/snap/bin/libreoffice',
+      '/usr/local/bin/soffice',
+    ];
 
 const inFlight = new Map();
 
@@ -73,9 +81,12 @@ function findLibreOffice(customPath) {
     if (fs.existsSync(p)) return p;
   }
   const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const binNames = IS_WIN ? ['soffice.exe'] : ['soffice', 'libreoffice'];
   for (const dir of pathDirs) {
-    const candidate = path.join(dir, 'soffice.exe');
-    if (fs.existsSync(candidate)) return candidate;
+    for (const bin of binNames) {
+      const candidate = path.join(dir, bin);
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   return null;
 }
@@ -84,6 +95,10 @@ function detectEngines(customLibreOfficePath = '') {
   return new Promise((resolve) => {
     const libreofficePath = findLibreOffice(customLibreOfficePath);
     const hasLibreOffice = Boolean(libreofficePath);
+    if (!IS_WIN) {
+      resolve({ libreofficePath: libreofficePath || '', hasLibreOffice, hasWord: false });
+      return;
+    }
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', "$null -ne ([Type]::GetTypeFromProgID('Word.Application'))"],
@@ -105,6 +120,9 @@ function getEngineOrder(preferredEngine = 'auto') {
 }
 
 function convertWithWordCom(srcPath, dstPath) {
+  if (!IS_WIN) {
+    return Promise.reject(new Error('Microsoft Word is only available on Windows'));
+  }
   return new Promise((resolve, reject) => {
     const psScript = `
 $ErrorActionPreference = 'Stop'
@@ -217,6 +235,20 @@ function escapeHtml(s) {
 }
 
 function extractDocxXml(srcPath) {
+  if (!IS_WIN) {
+    return new Promise((resolve, reject) => {
+      const py = "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); sys.stdout.buffer.write(z.read('word/document.xml'))";
+      execFile(
+        'python3',
+        ['-c', py, srcPath],
+        { timeout: 15000, maxBuffer: 20 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err) reject(err);
+          else resolve(stdout);
+        }
+      );
+    });
+  }
   return new Promise((resolve, reject) => {
     const psScript = `
 $ErrorActionPreference = 'Stop'

@@ -133,6 +133,20 @@ async function checkForUpdates({ repo = DEFAULT_REPO, branch = DEFAULT_BRANCH, c
 }
 
 function extractZip(zipPath, extractDir) {
+  if (process.platform !== 'win32') {
+    return new Promise((resolve, reject) => {
+      const py = 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])';
+      execFile(
+        'python3',
+        ['-c', py, zipPath, extractDir],
+        { timeout: 60000 },
+        (err, _stdout, stderr) => {
+          if (err) reject(new Error(`Extract failed: ${(stderr || err.message || '').trim()}`));
+          else resolve();
+        }
+      );
+    });
+  }
   return new Promise((resolve, reject) => {
     const ps = `
 $ErrorActionPreference = 'Stop'
@@ -194,6 +208,9 @@ async function applyExtractedUpdate({ extractedRoot, targetDir, tempDir }) {
         await fsp.mkdir(path.dirname(dstPath), { recursive: true });
         try {
           await fsp.copyFile(srcPath, dstPath);
+          if (process.platform !== 'win32' && (dstPath.endsWith('.sh') || path.basename(dstPath) === 'linux-airmouse-bridge.py')) {
+            await fsp.chmod(dstPath, 0o755).catch(() => {});
+          }
           copiedCount++;
         } catch (err) {
           if (err && (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES')) {

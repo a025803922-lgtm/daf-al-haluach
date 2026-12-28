@@ -661,10 +661,11 @@ function registerIPC() {
 
   ipcMain.handle('system:getVersion', () => APP_VERSION);
   ipcMain.handle('system:browseExe', async () => {
-    const res = await dialog.showOpenDialog(controlWin, {
-      properties: ['openFile'],
-      filters: [{ name: 'Executable', extensions: ['exe'] }],
-    });
+    const opts = { properties: ['openFile'] };
+    if (process.platform === 'win32') {
+      opts.filters = [{ name: 'Executable', extensions: ['exe'] }];
+    }
+    const res = await dialog.showOpenDialog(controlWin, opts);
     return res.canceled ? null : res.filePaths[0];
   });
   ipcMain.handle('system:browseFolder', async () => {

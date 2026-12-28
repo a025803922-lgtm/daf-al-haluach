@@ -2,7 +2,7 @@
 // Owns the AirMouseBridge.exe child process (JSON lines over stdin/stdout).
 const fs = require('fs');
 const { spawn } = require('child_process');
-const { BRIDGE_EXE } = require('./paths');
+const { BRIDGE_EXE, LINUX_BRIDGE_PY } = require('./paths');
 
 function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disabled, log }) {
   let proc = null;
@@ -46,12 +46,33 @@ function createAirMouseBridge({ getConfig, getCaptureKeyMode, onMessage, disable
       clearTimeout(restartTimer);
       restartTimer = null;
     }
-    if (!fs.existsSync(BRIDGE_EXE)) {
-      console.warn('AirMouseBridge.exe not found at', BRIDGE_EXE);
-      return;
+    const isLinux = process.platform === 'linux';
+    if (isLinux) {
+      if (!fs.existsSync(LINUX_BRIDGE_PY)) {
+        console.warn('linux-airmouse-bridge.py not found at', LINUX_BRIDGE_PY);
+        return;
+      }
+      lastStartAt = Date.now();
+      proc = spawn('python3', ['-u', LINUX_BRIDGE_PY], { stdio: ['pipe', 'pipe', 'pipe'] });
+    } else {
+      if (!fs.existsSync(BRIDGE_EXE)) {
+        console.warn('AirMouseBridge.exe not found at', BRIDGE_EXE);
+        return;
+      }
+      lastStartAt = Date.now();
+      proc = spawn(BRIDGE_EXE, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     }
-    lastStartAt = Date.now();
-    proc = spawn(BRIDGE_EXE, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+
+    if (proc.stderr) {
+      proc.stderr.on('data', (chunk) => {
+        const text = chunk.toString('utf8').trim();
+        if (text && log) {
+          for (const line of text.split(/\r?\n/)) {
+            if (line.trim()) log(`[AirMouse] ${line.trim()}`);
+          }
+        }
+      });
+    }
 
     let buf = '';
     proc.stdout.on('data', (chunk) => {

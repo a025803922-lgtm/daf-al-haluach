@@ -499,7 +499,15 @@ function renderBreadcrumbs() {
   if (pinIcon) pinIcon.textContent = isPinned ? '★' : '☆';
 
   const parts = [];
-  if (currentPath.startsWith('\\\\')) {
+  if (currentPath.startsWith('/')) {
+    const trimmed = currentPath.split('/').filter(Boolean);
+    parts.push({ label: '/', path: '/' });
+    let acc = '';
+    for (let i = 0; i < trimmed.length; i++) {
+      acc += `/${trimmed[i]}`;
+      parts.push({ label: trimmed[i], path: acc });
+    }
+  } else if (currentPath.startsWith('\\\\')) {
     const trimmed = currentPath.replace(/^\\\\/, '').split('\\').filter(Boolean);
     if (trimmed.length >= 2) {
       let acc = `\\\\${trimmed[0]}\\${trimmed[1]}`;
@@ -598,7 +606,7 @@ async function goHome(pushHistory = false) {
         block.grid.appendChild(makeCard({
           iconClass: isImg ? 'image' : isWord ? 'word' : 'pdf',
           iconText: r.badge || 'PDF',
-          title: r.name || r.path.split('\\').pop() || r.path,
+          title: r.name || r.path.split(/[\\/]/).pop() || r.path,
           subtitle: isWord ? 'Word → PDF' : '',
           thumbPath: !isWord && !isImg ? r.path : '',
           onClick: () => openFile(r.path),
@@ -613,7 +621,7 @@ async function goHome(pushHistory = false) {
         block.grid.appendChild(makeCard({
           iconClass: 'folder',
           iconText: '★',
-          title: f.name || f.path.split('\\').filter(Boolean).pop() || f.path,
+          title: f.name || f.path.split(/[\\/]/).filter(Boolean).pop() || f.path,
           subtitle: f.path,
           onClick: () => openFolder(f.path, true),
         }));
@@ -841,7 +849,7 @@ function renderFolderEntries(entries, resetLetter = true) {
 
 async function openFile(entryOrPath) {
   const filePath = typeof entryOrPath === 'string' ? entryOrPath : entryOrPath.path;
-  const fileName = filePath.split('\\').pop() || filePath;
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
   const ext = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase() : '';
 
   // Reuse existing tab if already open
@@ -1388,7 +1396,7 @@ document.getElementById('btn-pin').addEventListener('click', async () => {
     pinned.splice(idx, 1);
     showToast(t('unpinnedToast'));
   } else {
-    const name = currentPath.split('\\').filter(Boolean).pop() || currentPath;
+    const name = currentPath.split(/[\\/]/).filter(Boolean).pop() || currentPath;
     pinned.push({ name, path: currentPath });
     showToast(t('pinnedToast'));
   }
