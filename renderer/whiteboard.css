@@ -139,8 +139,13 @@ body.theme-light .sidebar {
   height: 48px;
 }
 
+#viewer-sidebar .hl-color-grid {
+  gap: 6px;
+}
+
 #viewer-sidebar .hl-swatch {
-  height: 24px;
+  height: 38px;
+  border-radius: 9px;
 }
 
 .sb-sep {
@@ -1308,6 +1313,10 @@ body.theme-light .ws-step-val {
   margin-left: -4px;
   margin-top: -2px;
   will-change: transform;
+}
+
+.whiteboard-cursor.cursor-idle {
+  opacity: 0;
 }
 
 .whiteboard-cursor.clicking svg path:first-child {

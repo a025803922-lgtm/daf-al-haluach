@@ -41,15 +41,19 @@ async function setStartupEnabled(enable) {
       if (enable) {
         fs.mkdirSync(path.dirname(desk), { recursive: true });
         const icon = path.join(ROOT, 'assets', 'icon.png');
+        const target = launchTarget();
+        const execLine = /\s/.test(target) ? `"${target}"` : target;
         const content = [
           '[Desktop Entry]',
           'Type=Application',
           'Name=דף על הלוח (Daf Al HaLuach)',
-          `Exec="${launchTarget()}"`,
+          `Exec=${execLine}`,
           `Path=${ROOT}`,
           `Icon=${icon}`,
           'Terminal=false',
+          'StartupNotify=false',
           'X-GNOME-Autostart-enabled=true',
+          'X-GNOME-Autostart-Delay=3',
           '',
         ].join('\n');
         fs.writeFileSync(desk, content, 'utf8');

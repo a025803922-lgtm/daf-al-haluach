@@ -1173,6 +1173,12 @@ function syncHighlightUI() {
     }
   }
   els.cursor.classList.toggle('cursor-laser', overlays.laserOn && !(mode === 'pdf' && tool));
+  if (overlays.laserOn) {
+    clearCursorIdleTimer();
+    els.cursor.classList.remove('cursor-idle');
+  } else if (!els.cursor.classList.contains('cursor-idle') && !cursorIdleTimer && !cursorButtonDown) {
+    scheduleCursorHide();
+  }
 }
 
 function toggleHighlightTool(tool) {
@@ -1528,11 +1534,41 @@ document.getElementById('quick-menu-close').addEventListener('click', closeQuick
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Virtual AirMouse cursor updates (coalesced per animation frame)
+const CURSOR_IDLE_MS = 2500;
+let cursorIdleTimer = null;
+let cursorButtonDown = false;
 let pendingCursor = null;
 let cursorRaf = 0;
 
+function clearCursorIdleTimer() {
+  if (cursorIdleTimer) {
+    clearTimeout(cursorIdleTimer);
+    cursorIdleTimer = null;
+  }
+}
+
+function scheduleCursorHide() {
+  clearCursorIdleTimer();
+  if (overlays.laserOn || cursorButtonDown) {
+    els.cursor.classList.remove('cursor-idle');
+    return;
+  }
+  cursorIdleTimer = setTimeout(() => {
+    cursorIdleTimer = null;
+    if (!overlays.laserOn && !cursorButtonDown) {
+      els.cursor.classList.add('cursor-idle');
+    }
+  }, CURSOR_IDLE_MS);
+}
+
+function showCursorActivity() {
+  els.cursor.classList.remove('cursor-idle');
+  scheduleCursorHide();
+}
+
 api.onCursor(({ x, y }) => {
   lastCursorPos = { x, y };
+  showCursorActivity();
   // Move cursor immediately on IPC receipt to avoid 1 extra OSR frame of rAF delay
   els.cursor.style.transform = `translate(${x}px, ${y}px)`;
   pendingCursor = { x, y };
@@ -1553,7 +1589,9 @@ api.onCursor(({ x, y }) => {
 });
 
 api.onCursorClick(({ down }) => {
-  els.cursor.classList.toggle('clicking', Boolean(down));
+  cursorButtonDown = Boolean(down);
+  els.cursor.classList.toggle('clicking', cursorButtonDown);
+  showCursorActivity();
 });
 
 api.onAirmouseAction((msg) => {
@@ -1610,6 +1648,7 @@ window.__wbTest = {
     spotlightLocked: overlays.spotlightLocked,
     spotlightRect: overlays.getSpotlightRect(),
     laserOn: overlays.laserOn,
+    cursorHidden: els.cursor.classList.contains('cursor-idle'),
     blackoutOn: overlays.blackoutOn,
     frozen: isFrozen,
     letterJumpCount: els.letterJumpBar ? els.letterJumpBar.querySelectorAll('.letter-btn').length : 0,
@@ -1656,6 +1695,7 @@ async function init() {
     els.freezePill?.classList.toggle('hidden', !isFrozen);
   }
   applyLanguageAndTheme();
+  scheduleCursorHide();
   await goHome(false);
   const isSmoke = api.isSmokeTest ? await api.isSmokeTest() : false;
   if (!isSmoke && config?.explorer?.restoreSession !== false) {

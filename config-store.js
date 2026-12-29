@@ -28,7 +28,7 @@ const DEFAULT_CONFIG = {
     dpadLeftRight: 'smart',
     swapLeftRight: false,
     extraButtonAction: 'back',
-    fullscreenVKey: 122, // F11
+    fullscreenVKey: 116, // Presenter Shift+F5 / Esc (F11 always works too)
     fullscreenConsumerUsage: 0,
     wakeProjectorEnabled: true,
     wakeGesture: 'both', // 'double' | 'long' | 'both'

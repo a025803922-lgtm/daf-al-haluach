@@ -60,6 +60,7 @@ LINUX_KEY_TO_VK = {
     30: 65, 31: 83, 32: 68, 33: 70, 34: 71, 35: 72, 36: 74, 37: 75, 38: 76,  # A-L
     42: 16,   # LEFTSHIFT
     44: 90, 45: 88, 46: 67, 47: 86, 48: 66, 49: 78, 50: 77,  # Z-M
+    52: 190,  # DOT
     54: 16,   # RIGHTSHIFT
     56: 18,   # LEFTALT
     57: 32,   # SPACE
@@ -80,6 +81,9 @@ LINUX_KEY_TO_VK = {
     113: 173, # MUTE
     114: 174, # VOLUMEDOWN
     115: 175, # VOLUMEUP
+    125: 91,  # LEFTMETA
+    126: 92,  # RIGHTMETA
+    139: 93,  # MENU
     158: 166, # BACK
     159: 167, # FORWARD
     163: 176, # NEXTSONG
@@ -87,11 +91,14 @@ LINUX_KEY_TO_VK = {
     165: 177, # PREVIOUSSONG
     166: 178, # STOPCD
     172: 172, # HOMEPAGE
+    353: 13,  # OK -> ENTER
 }
 
 LINUX_KEY_TO_CONSUMER = {
     116: (0x30, "Power"),        # KEY_POWER
     142: (0x30, "Power"),        # KEY_SLEEP
+    143: (0x30, "Power"),        # KEY_WAKEUP
+    205: (0x30, "Power"),        # KEY_SUSPEND
     402: (0x9C, "ChannelUp"),    # KEY_CHANNELUP
     403: (0x9D, "ChannelDown"),  # KEY_CHANNELDOWN
 }
@@ -425,6 +432,15 @@ class LinuxAirMouseBridge:
 
             vk = LINUX_KEY_TO_VK.get(code)
             if vk is None:
+                if value == 1 and (is_target or self.capture_any):
+                    self.emit({
+                        "type": "consumer",
+                        "usage": 0x1000 + int(code),
+                        "name": f"Key_{code}",
+                        "rawHex": f"{int(code):04X}",
+                        "fromAirMouse": is_target,
+                        "vidPid": vid_pid,
+                    })
                 return
             if value == 2:
                 # Ignore auto-repeat so AirMouse wake & double-press behave cleanly

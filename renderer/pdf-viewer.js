@@ -65,6 +65,10 @@ export function nikkudSvgMarkup(markId, color = '#000000') {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'app://local/vendor/pdfjs/legacy/build/pdf.worker.mjs';
 
+const MAX_CONCURRENT_RENDERS = 2;
+const MAX_CACHED_PAGES = 7;
+const EVICT_MARGIN_PX = 750;
+
 export const HIGHLIGHT_COLORS = {
   yellow: { swatch: '#ffe600', fill: '#ffee00', boxFill: 'rgba(255, 238, 0, 0.35)', border: '#f5b800', cursor: '#ffee00', text: '#0f172a' },
   green:  { swatch: '#5cff75', fill: '#7aff8e', boxFill: 'rgba(122, 255, 142, 0.32)', border: '#00d93b', cursor: '#7aff8e', text: '#0f172a' },
@@ -84,6 +88,8 @@ export async function renderPdfThumbnail(arrayBuffer, maxW = 140) {
       cMapUrl: 'app://local/vendor/pdfjs/cmaps/',
       cMapPacked: true,
       standardFontDataUrl: 'app://local/vendor/pdfjs/standard_fonts/',
+      wasmUrl: 'app://local/vendor/pdfjs/wasm/',
+      iccUrl: 'app://local/vendor/pdfjs/iccs/',
     });
     doc = await task.promise;
     const page = await doc.getPage(1);
@@ -123,6 +129,8 @@ export class PdfViewer {
     this.renderToken = 0;
     this.rendering = new Set();
     this.rendered = new Set();
+    this.renderQueue = [];
+    this.activeRenders = 0;
     this.filePath = null;
     this.highlightMode = false;
     this.highlightTool = null; // null | 'text' | 'box' | 'oval' | 'erase' | 'nikkud'
@@ -922,6 +930,10 @@ export class PdfViewer {
         }
         if (best !== this.currentPage) {
           this.currentPage = best;
+          this._enqueueRender(best, this.renderToken);
+          if (best + 1 <= this.numPages) this._enqueueRender(best + 1, this.renderToken);
+          if (best - 1 >= 1) this._enqueueRender(best - 1, this.renderToken);
+          this._evictFarPages();
           this.onChange(this.getState());
         }
       });
@@ -931,7 +943,8 @@ export class PdfViewer {
   getState({ includePixels = false } = {}) {
     let nonWhitePixels = 0;
     if (includePixels) {
-      const firstCanvas = this.pagesEl.querySelector('canvas');
+      const curSlot = this.slots[this.currentPage - 1];
+      const firstCanvas = (curSlot && curSlot.querySelector('canvas')) || this.pagesEl.querySelector('canvas');
       if (firstCanvas && firstCanvas.width > 0 && firstCanvas.height > 0) {
         try {
           const ctx = firstCanvas.getContext('2d');
@@ -998,6 +1011,8 @@ export class PdfViewer {
       cMapUrl: 'app://local/vendor/pdfjs/cmaps/',
       cMapPacked: true,
       standardFontDataUrl: 'app://local/vendor/pdfjs/standard_fonts/',
+      wasmUrl: 'app://local/vendor/pdfjs/wasm/',
+      iccUrl: 'app://local/vendor/pdfjs/iccs/',
     });
 
     this.pdfDoc = await loadingTask.promise;
@@ -1027,6 +1042,8 @@ export class PdfViewer {
     this.slots = [];
     this.rendered.clear();
     this.rendering.clear();
+    this.renderQueue = [];
+    this.activeRenders = 0;
     this.highlights = [];
     this.nextHighlightId = 1;
     this.pageViewports.clear();
@@ -1158,6 +1175,8 @@ export class PdfViewer {
     this.slots = [];
     this.rendered.clear();
     this.rendering.clear();
+    this.renderQueue = [];
+    this.activeRenders = 0;
     this.pageViewports.clear();
 
     const p1 = await this.pdfDoc.getPage(1);
@@ -1183,7 +1202,7 @@ export class PdfViewer {
         for (const entry of entries) {
           if (entry.isIntersecting) {
             const pNum = Number(entry.target.dataset.page);
-            this._renderPage(pNum, token);
+            this._enqueueRender(pNum, token);
           }
         }
       },
@@ -1192,10 +1211,73 @@ export class PdfViewer {
 
     for (const slot of this.slots) this.observer.observe(slot);
 
-    // Immediately render current & next page for fast visual feedback
+    // Immediately render current page & enqueue next page for fast visual feedback
     await this._renderPage(this.currentPage, token);
     if (this.currentPage + 1 <= this.numPages) {
-      this._renderPage(this.currentPage + 1, token);
+      this._enqueueRender(this.currentPage + 1, token);
+    }
+  }
+
+  _enqueueRender(pageNum, token) {
+    if (!this.pdfDoc || token !== this.renderToken) return;
+    if (this.rendered.has(pageNum) || this.rendering.has(pageNum)) return;
+    if (!this.renderQueue.includes(pageNum)) {
+      this.renderQueue.push(pageNum);
+    }
+    this._drainRenderQueue(token);
+  }
+
+  _drainRenderQueue(token) {
+    if (!this.pdfDoc || token !== this.renderToken) return;
+    const sr = this.scrollEl.getBoundingClientRect();
+    while (this.activeRenders < MAX_CONCURRENT_RENDERS && this.renderQueue.length > 0 && token === this.renderToken) {
+      this.renderQueue.sort((a, b) => Math.abs(a - this.currentPage) - Math.abs(b - this.currentPage));
+      const pNum = this.renderQueue.shift();
+      if (this.rendered.has(pNum) || this.rendering.has(pNum)) continue;
+      if (Math.abs(pNum - this.currentPage) > 4) {
+        const slot = this.slots[pNum - 1];
+        if (slot) {
+          const r = slot.getBoundingClientRect();
+          if (r.bottom < sr.top - EVICT_MARGIN_PX || r.top > sr.bottom + EVICT_MARGIN_PX) {
+            continue;
+          }
+        }
+      }
+      this.activeRenders++;
+      this._renderPage(pNum, token).finally(() => {
+        if (token === this.renderToken) {
+          this.activeRenders = Math.max(0, this.activeRenders - 1);
+          this._evictFarPages();
+          this._drainRenderQueue(token);
+        }
+      });
+    }
+  }
+
+  _evictFarPages() {
+    if (this.rendered.size <= MAX_CACHED_PAGES) return;
+    const sr = this.scrollEl.getBoundingClientRect();
+    const candidates = [];
+    for (const pNum of this.rendered) {
+      if (Math.abs(pNum - this.currentPage) <= 3) continue;
+      const slot = this.slots[pNum - 1];
+      if (!slot) continue;
+      const r = slot.getBoundingClientRect();
+      if (r.bottom < sr.top - EVICT_MARGIN_PX || r.top > sr.bottom + EVICT_MARGIN_PX) {
+        candidates.push(pNum);
+      }
+    }
+    candidates.sort((a, b) => Math.abs(b - this.currentPage) - Math.abs(a - this.currentPage));
+    for (const pNum of candidates) {
+      if (this.rendered.size <= MAX_CACHED_PAGES) break;
+      const slot = this.slots[pNum - 1];
+      const canvas = slot && slot.querySelector('canvas');
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas.remove();
+      }
+      this.rendered.delete(pNum);
     }
   }
 

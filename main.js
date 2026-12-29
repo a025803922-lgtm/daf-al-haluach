@@ -4,6 +4,31 @@ const { app, BrowserWindow, ipcMain, protocol, globalShortcut, nativeImage, dial
 const path = require('path');
 const fs = require('fs');
 
+for (const stream of [process.stdout, process.stderr]) {
+  if (stream && typeof stream.on === 'function') {
+    stream.on('error', (err) => {
+      if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) return;
+    });
+  }
+}
+
+const CRASH_LOG_MAX_BYTES = 256 * 1024;
+function appendCrashLog(tag, detail) {
+  try {
+    const dir = app.getPath('userData');
+    const logPath = path.join(dir, 'crash.log');
+    if (fs.existsSync(logPath)) {
+      const st = fs.statSync(logPath);
+      if (st.size > CRASH_LOG_MAX_BYTES) {
+        const keep = fs.readFileSync(logPath, 'utf8').slice(-Math.floor(CRASH_LOG_MAX_BYTES / 2));
+        fs.writeFileSync(logPath, keep, 'utf8');
+      }
+    }
+    const line = `[${new Date().toISOString()}] [${tag}] ${String(detail || '').trim()}\n`;
+    fs.appendFileSync(logPath, line, 'utf8');
+  } catch {}
+}
+
 const { PwLinkStreamer, checkJpegIsBaseline420 } = require('./pwlink-streamer');
 const pjlink = require('./pjlink');
 const updater = require('./updater');
@@ -86,6 +111,7 @@ let jpegFormatChecked = false;
 let lastJpegInfo = null;
 let isQuitting = false;
 let captureKeyMode = false;
+let wbCrashTimes = [];
 
 function loadConfig() {
   configPath = path.join(app.getPath('userData'), 'config.json');
@@ -171,7 +197,7 @@ function syncSleepBlocker() {
   const want = !IS_SMOKE_TEST && Boolean(config.system?.preventSleep !== false);
   if (want) {
     if (sleepBlockerId === null || !powerSaveBlocker.isStarted(sleepBlockerId)) {
-      sleepBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+      sleepBlockerId = powerSaveBlocker.start('prevent-display-sleep');
     }
   } else if (sleepBlockerId !== null) {
     if (powerSaveBlocker.isStarted(sleepBlockerId)) {
@@ -218,12 +244,19 @@ function createWhiteboardWindow() {
   });
   whiteboardWin.setContentSize(w, h);
 
-  whiteboardWin.webContents.on('console-message', (_e, level, msg) => {
-    if (IS_SMOKE_TEST || level >= 2) {
-      console.log(`[WB console:${level}]`, msg);
+  whiteboardWin.webContents.on('console-message', (e) => {
+    const rawLevel = e && e.level !== undefined ? e.level : 0;
+    const msg = e && e.message !== undefined ? e.message : String(e || '');
+    const isError = rawLevel === 'error' || (typeof rawLevel === 'number' && rawLevel >= 3);
+    const isWarn = isError || rawLevel === 'warning' || (typeof rawLevel === 'number' && rawLevel >= 2);
+    if (IS_SMOKE_TEST) {
+      console.log(`[WB console:${rawLevel}]`, msg);
     }
-    if (level >= 3 && streamer) {
-      streamer._log(`[WB error] ${msg}`);
+    if (isError) {
+      if (streamer) streamer._log(`[WB error] ${msg}`);
+      appendCrashLog('WB console error', msg);
+    } else if (isWarn && streamer) {
+      streamer._log(`[WB warn] ${msg}`);
     }
   });
 
@@ -234,8 +267,25 @@ function createWhiteboardWindow() {
   });
 
   whiteboardWin.webContents.on('render-process-gone', (_e, details) => {
-    lastDropReason = `renderer gone: ${details?.reason || 'unknown'}`;
+    const reason = details?.reason || 'unknown';
+    lastDropReason = `renderer gone: ${reason}`;
+    appendCrashLog('render-process-gone', JSON.stringify(details || { reason }));
     if (streamer) streamer._log(`[WB crash] ${lastDropReason}`);
+    if (!isQuitting && reason !== 'clean-exit') {
+      const now = Date.now();
+      wbCrashTimes = wbCrashTimes.filter((t) => now - t < 60000);
+      if (wbCrashTimes.length < 3) {
+        wbCrashTimes.push(now);
+        if (streamer) streamer._log(`[WB crash] Auto-reloading whiteboard (${wbCrashTimes.length}/3 in 60s)...`);
+        setTimeout(() => {
+          if (!isQuitting && whiteboardWin && !whiteboardWin.isDestroyed()) {
+            whiteboardWin.loadURL('app://local/whiteboard.html');
+          }
+        }, 800);
+      } else if (streamer) {
+        streamer._log('[WB crash] Too many crashes in 60s — auto-reload paused');
+      }
+    }
   });
 
   whiteboardWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -496,44 +546,49 @@ async function sendPjlinkPower({ on, host, password, source = 'UI' } = {}) {
   const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
   const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
   const res = await pjlink.setPower({ host: targetHost, port, password: pwd, on: Boolean(on) });
-  if (streamer) {
-    streamer._log(
-      res.ok
-        ? `[${source}] PJLink Power ${on ? 'ON' : 'OFF'} sent to ${targetHost}`
-        : `[${source}] PJLink Power ${on ? 'ON' : 'OFF'} failed: ${res.error}`
-    );
-  }
+  const msg = res.ok
+    ? `[${source}] PJLink Power ${on ? 'ON' : 'OFF'} sent to ${targetHost}`
+    : `[${source}] PJLink Power ${on ? 'ON' : 'OFF'} failed: ${res.error}`;
+  if (streamer) streamer._log(msg);
+  if (!IS_SMOKE_TEST) console.log(`[${new Date().toISOString()}] ${msg}`);
   if (res.ok && !on && streamer && streamer.getStatus().connected) {
     streamer._scheduleReconnect('Projector powered OFF');
   }
   if (res.ok && on && streamer && config.projector.autoConnect) {
-    setTimeout(() => {
-      if (streamer && config.projector.autoConnect && !streamer.getStatus().connected) {
-        streamer.reconnectNow();
-      }
-    }, 6000);
+    for (const delayMs of [6000, 15000]) {
+      setTimeout(() => {
+        if (streamer && config.projector.autoConnect && !streamer.getStatus().connected) {
+          streamer.reconnectNow();
+        }
+      }, delayMs);
+    }
   }
   return res;
 }
 
+let blankInFlight = false;
 async function toggleProjectorBlank({ muted, host, password, source = 'UI', fallbackBlackout = false } = {}) {
-  const targetHost = String(host || config.projector.host || '').trim();
-  const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
-  const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
-  const res = typeof muted === 'boolean'
-    ? await pjlink.setAvMute({ host: targetHost, port, password: pwd, muted })
-    : await pjlink.toggleAvMute({ host: targetHost, port, password: pwd });
-  if (streamer) {
-    streamer._log(
-      res.ok
-        ? `[${source}] Projector Blank Screen ${res.muted ? 'ON' : 'OFF'} (${targetHost})`
-        : `[${source}] Projector Blank Screen failed: ${res.error}`
-    );
+  if (blankInFlight) return { ok: false, error: 'Blank toggle already in progress' };
+  blankInFlight = true;
+  try {
+    const targetHost = String(host || config.projector.host || '').trim();
+    const port = Number(config.projector.pjlinkPort) || pjlink.DEFAULT_PORT;
+    const pwd = password !== undefined ? String(password) : String(config.projector.pjlinkPassword || '');
+    const res = typeof muted === 'boolean'
+      ? await pjlink.setAvMute({ host: targetHost, port, password: pwd, muted })
+      : await pjlink.toggleAvMute({ host: targetHost, port, password: pwd });
+    const msg = res.ok
+      ? `[${source}] Projector Blank Screen ${res.muted ? 'ON' : 'OFF'} (${targetHost})`
+      : `[${source}] Projector Blank Screen failed: ${res.error}`;
+    if (streamer) streamer._log(msg);
+    if (!IS_SMOKE_TEST) console.log(`[${new Date().toISOString()}] ${msg}`);
+    if (!res.ok && fallbackBlackout) {
+      pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-blackout' });
+    }
+    return res;
+  } finally {
+    blankInFlight = false;
   }
-  if (!res.ok && fallbackBlackout) {
-    pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-blackout' });
-  }
-  return res;
 }
 
 function registerIPC() {
@@ -768,6 +823,40 @@ if (!IS_SMOKE_TEST) {
   }
 }
 
+process.on('uncaughtException', (err) => {
+  if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) return;
+  const detail = (err && err.stack) ? err.stack : String(err);
+  appendCrashLog('uncaughtException', detail);
+  if (streamer) streamer._log(`[uncaughtException] ${err && err.message ? err.message : detail}`);
+});
+
+process.on('unhandledRejection', (reason) => {
+  const detail = (reason && reason.stack) ? reason.stack : String(reason);
+  appendCrashLog('unhandledRejection', detail);
+  if (streamer) streamer._log(`[unhandledRejection] ${reason && reason.message ? reason.message : detail}`);
+});
+
+app.on('child-process-gone', (_e, details) => {
+  appendCrashLog('child-process-gone', JSON.stringify(details || {}));
+  if (streamer) streamer._log(`[child-process-gone] ${details?.type || 'unknown'}: ${details?.reason || 'unknown'}`);
+});
+
+if (process.platform !== 'win32') {
+  for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.on(sig, () => {
+      if (isQuitting) return;
+      isQuitting = true;
+      appendCrashLog('signal', `Received ${sig}, shutting down cleanly`);
+      app.quit();
+      const timer = setTimeout(() => app.exit(0), 1500);
+      if (timer.unref) timer.unref();
+    });
+  }
+  process.on('SIGHUP', () => {
+    appendCrashLog('signal', 'Received SIGHUP (ignored)');
+  });
+}
+
 app.whenReady().then(() => {
   loadConfig();
   loadAnnotations();
@@ -777,13 +866,13 @@ app.whenReady().then(() => {
 
   powerMonitor.on('lock-screen', () => {
     if (config.system?.preventSleep !== false && streamer) {
-      streamer._log('Windows locked — projector stream kept alive');
+      streamer._log('Screen locked — projector stream kept alive');
       if (!projectorFrozen && lastLiveJpeg) streamer.setFrame(lastLiveJpeg);
     }
   });
   powerMonitor.on('unlock-screen', () => {
     bridge.syncConfig(true);
-    if (streamer) streamer._log('Windows unlocked — AirMouse re-synced');
+    if (streamer) streamer._log('Screen unlocked — AirMouse re-synced');
   });
 
   streamer = new PwLinkStreamer({ ...config.projector, minFullIntervalMs: PROJECTOR_MIN_INTERVAL_MS });
@@ -858,6 +947,10 @@ app.whenReady().then(() => {
       } catch {}
     }, 4000);
   }
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
 });
 
 app.on('will-quit', () => {

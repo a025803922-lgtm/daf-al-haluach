@@ -58,6 +58,21 @@ if [ -d "$HOME/Desktop" ]; then
   fi
 fi
 
+# 6. Enable autostart on Ubuntu login
+mkdir -p "$HOME/.config/autostart"
+cat > "$HOME/.config/autostart/daf-al-haluach.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=דף על הלוח (Daf Al HaLuach)
+Exec=$APP_DIR/launch-ubuntu.sh
+Path=$APP_DIR
+Icon=$APP_DIR/assets/icon.png
+Terminal=false
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
+EOF
+
 echo ""
 echo "=== Setup complete! ==="
 echo "IMPORTANT: Log out and log back in (or reboot) ONCE so AirMouse permissions take effect."

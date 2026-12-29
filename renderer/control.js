@@ -234,7 +234,10 @@ function renderConfig() {
   if (Number(config.airmouse.fullscreenConsumerUsage) > 0) {
     els.amFsBadge.textContent = `Fullscreen: HID Usage 0x${Number(config.airmouse.fullscreenConsumerUsage).toString(16).toUpperCase()}`;
   } else {
-    els.amFsBadge.textContent = `Fullscreen Key: VK ${config.airmouse.fullscreenVKey || 122}`;
+    const fsVk = Number(config.airmouse.fullscreenVKey) || 116;
+    els.amFsBadge.textContent = (fsVk === 116 || fsVk === 27)
+      ? `Fullscreen Key: Shift+F5 / Esc (VK ${fsVk})`
+      : `Fullscreen Key: VK ${fsVk}`;
   }
   if (els.amWakeEnabled) els.amWakeEnabled.checked = config.airmouse.wakeProjectorEnabled !== false;
   if (els.amWakeGesture) els.amWakeGesture.value = config.airmouse.wakeGesture || 'both';
@@ -860,7 +863,10 @@ api.onAirMouseEvent(async (ev) => {
     await api.setAirMouseCaptureMode(false);
     els.btnCaptureFs.textContent = 'Capture Fullscreen Button';
     config = await api.saveConfig({ airmouse: { fullscreenVKey: ev.vkey, fullscreenConsumerUsage: 0 } });
-    els.amFsBadge.textContent = `Fullscreen Key: ${ev.label} (VK ${ev.vkey})`;
+    const fsVk = Number(ev.vkey);
+    els.amFsBadge.textContent = (fsVk === 116 || fsVk === 27)
+      ? `Fullscreen Key: Shift+F5 / Esc (VK ${fsVk})`
+      : `Fullscreen Key: ${ev.label} (VK ${fsVk})`;
   } else if (capturingFs && ev.event === 'consumer' && ev.usage) {
     capturingFs = false;
     await api.setAirMouseCaptureMode(false);

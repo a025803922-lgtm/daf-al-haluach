@@ -30,7 +30,7 @@ function setup(configOverrides = {}, opts = {}) {
     wakeCooldownMs: opts.wakeCooldownMs !== undefined ? opts.wakeCooldownMs : 15000,
     wakeLongMs: opts.wakeLongMs !== undefined ? opts.wakeLongMs : 900,
     wakeDoubleMs: opts.wakeDoubleMs !== undefined ? opts.wakeDoubleMs : 700,
-    fsDoubleMs: opts.fsDoubleMs !== undefined ? opts.fsDoubleMs : 0,
+    ...(opts.fsDoubleMs === 'default' ? {} : { fsDoubleMs: opts.fsDoubleMs !== undefined ? opts.fsDoubleMs : 0 }),
   });
   const actions = () => wbEvents.filter((e) => e[0] === 'whiteboard:airmouse-action').map((e) => e[1].type);
   return { air, wbEvents, ctlEvents, inputEvents, logs, wakes, blanks, actions, getSynced: () => synced, setCapture: (v) => { capture = v; } };
@@ -269,6 +269,19 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
     w7.air.handleBridgeMessage({ type: 'key', down: false, vkey: 16, fromAirMouse: true });
     w7.air.handleBridgeMessage(key(27));
     assert.strictEqual(w7.wakes.length, 1, 'mis-captured Shift wakeVKey=16 must auto-recover and wake');
+
+    // 8. Corner cursor-lock button (VK 66 'B'): single short pulse wakes when disconnected
+    const w8 = setup({ wakeProjectorEnabled: true, wakeGesture: 'both' }, { isProjectorConnected: () => false });
+    w8.air.handleBridgeMessage(key(66));
+    w8.air.handleBridgeMessage({ type: 'key', down: false, vkey: 66, fromAirMouse: true });
+    assert.strictEqual(w8.wakes.length, 1, 'single VK 66 pulse must wake disconnected projector');
+    assert.ok(/hardware long-press/i.test(w8.wakes[0]));
+
+    const w9 = setup({ wakeProjectorEnabled: true, wakeGesture: 'both' }, { isProjectorConnected: () => true });
+    w9.air.handleBridgeMessage(key(66));
+    w9.air.handleBridgeMessage({ type: 'key', down: false, vkey: 66, fromAirMouse: true });
+    assert.strictEqual(w9.wakes.length, 0, 'single VK 66 pulse must NOT wake when projector is connected');
+    assert.strictEqual(w9.blanks.length, 0, 'single VK 66 pulse must NOT toggle blank when connected');
   }
 
   // Fullscreen button: single press toggles fullscreen; double press toggles projector Blank Screen
@@ -288,6 +301,46 @@ const consumer = (name, extra = {}) => ({ type: 'consumer', name, usage: 0, ...e
     await new Promise((r) => setTimeout(r, 110));
     assert.strictEqual(f2.blanks.length, 1, 'double fullscreen press triggers projector blank');
     assert.deepStrictEqual(f2.actions(), [], 'double fullscreen press must NOT toggle fullscreen');
+
+    // Alternating presenter Fullscreen keys (Shift+F5 <-> Esc) with default fsDoubleMs (550ms)
+    const f3 = setup({ fullscreenVKey: 116 }, { fsDoubleMs: 'default' });
+    f3.air.handleBridgeMessage(key(16));
+    f3.air.handleBridgeMessage(key(116));
+    f3.air.handleBridgeMessage({ type: 'key', down: false, vkey: 116, fromAirMouse: true });
+    f3.air.handleBridgeMessage({ type: 'key', down: false, vkey: 16, fromAirMouse: true });
+    await new Promise((r) => setTimeout(r, 450));
+    f3.air.handleBridgeMessage(key(27));
+    f3.air.handleBridgeMessage({ type: 'key', down: false, vkey: 27, fromAirMouse: true });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(f3.blanks.length, 1, 'Shift+F5 then Esc within 450ms must toggle projector blank');
+    assert.deepStrictEqual(f3.actions(), [], 'alternating double-press must NOT toggle fullscreen');
+
+    // Reverse pair (Esc then Shift+F5) when fullscreenVKey is 27
+    const f4 = setup({ fullscreenVKey: 27 }, { fsDoubleMs: 120 });
+    f4.air.handleBridgeMessage(key(27));
+    f4.air.handleBridgeMessage({ type: 'key', down: false, vkey: 27, fromAirMouse: true });
+    f4.air.handleBridgeMessage(key(116));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(f4.blanks.length, 1, 'Esc then Shift+F5 with fullscreenVKey=27 must toggle projector blank');
+    assert.deepStrictEqual(f4.actions(), []);
+
+    // F11 (VK 122) still toggles fullscreen/blank even when fullscreenVKey is 116
+    const f5 = setup({ fullscreenVKey: 116 }, { fsDoubleMs: 80 });
+    f5.air.handleBridgeMessage(key(122));
+    await new Promise((r) => setTimeout(r, 110));
+    assert.deepStrictEqual(f5.actions(), ['toggle-fullscreen'], 'F11 must still toggle fullscreen');
+
+    // Disconnected projector: double-press presenter Fullscreen wakes projector WITHOUT blank/fullscreen
+    const f6 = setup({ fullscreenVKey: 116, wakeProjectorEnabled: true, wakeGesture: 'both' }, { isProjectorConnected: () => false, fsDoubleMs: 120 });
+    f6.air.handleBridgeMessage(key(16));
+    f6.air.handleBridgeMessage(key(116));
+    f6.air.handleBridgeMessage({ type: 'key', down: false, vkey: 116, fromAirMouse: true });
+    f6.air.handleBridgeMessage({ type: 'key', down: false, vkey: 16, fromAirMouse: true });
+    f6.air.handleBridgeMessage(key(27));
+    await new Promise((r) => setTimeout(r, 160));
+    assert.strictEqual(f6.wakes.length, 1, 'double-press presenter FS while disconnected must wake projector');
+    assert.strictEqual(f6.blanks.length, 0, 'wake double-press must NOT also trigger blank');
+    assert.deepStrictEqual(f6.actions(), [], 'wake double-press must NOT also toggle fullscreen');
   }
 
   console.log('AIRMOUSE INPUT TESTS PASSED!');

@@ -18,7 +18,7 @@ function createAirMouseInput({
   wakeCooldownMs = 15000,
   wakeLongMs = 900,
   wakeDoubleMs = 900,
-  fsDoubleMs = 380,
+  fsDoubleMs = 550,
 }) {
   const MODIFIER_VKS = new Set([16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165]);
   const PRESENTER_FS_PAIR = new Set([116, 27]);
@@ -40,17 +40,33 @@ function createAirMouseInput({
   let fsDoubleTimer = null;
   const heldKeys = new Set();
 
+  function matchesFullscreenKey(vk) {
+    if (vk === 122) return true;
+    const customVk = Number(getConfig()?.airmouse?.fullscreenVKey) || 0;
+    if (customVk <= 0 || MODIFIER_VKS.has(customVk)) return false;
+    if (PRESENTER_FS_PAIR.has(customVk)) return PRESENTER_FS_PAIR.has(vk);
+    return vk === customVk;
+  }
+
+  function clearFsDouble() {
+    if (fsDoubleTimer) {
+      clearTimeout(fsDoubleTimer);
+      fsDoubleTimer = null;
+    }
+  }
+
   function handleFullscreenButtonPress() {
     if (fsDoubleMs <= 0) {
       pushWhiteboardEvent('whiteboard:airmouse-action', { type: 'toggle-fullscreen' });
       return;
     }
     if (fsDoubleTimer) {
-      clearTimeout(fsDoubleTimer);
-      fsDoubleTimer = null;
-      try {
-        onToggleBlank();
-      } catch {}
+      clearFsDouble();
+      if (isProjectorConnected() || getConfig()?.airmouse?.wakeProjectorEnabled === false) {
+        try {
+          onToggleBlank();
+        } catch {}
+      }
       return;
     }
     fsDoubleTimer = setTimeout(() => {
@@ -104,27 +120,33 @@ function createAirMouseInput({
     clearWakeLong();
     lastWakeTapId = '';
     lastWakeTapAt = 0;
-    if (now - lastWakeAt < wakeCooldownMs) return;
+    if (now - lastWakeAt < wakeCooldownMs) return false;
     lastWakeAt = now;
     try {
       onWakeProjector(label);
     } catch {}
+    return true;
   }
 
   function handleWakeDown(sig, label) {
-    if (!matchesWakeTarget(sig)) return;
+    if (!matchesWakeTarget(sig)) return false;
     const am = getConfig()?.airmouse || {};
     const gesture = am.wakeGesture || 'both';
     const id = normalizeWakeId(sig);
     const now = Date.now();
+
+    // Presenter corner cursor-lock button emits a single short VK 66 ('B') pulse only after
+    // a hardware long-press, so treat it as a completed long-press wake.
+    if (sig.kind === 'key' && Number(sig.code) === 66 && (gesture === 'long' || gesture === 'both')) {
+      return triggerWake(`${label} (hardware long-press)`);
+    }
 
     if (gesture === 'double' || gesture === 'both') {
       const matchedTap = hasCustomWakeTarget()
         ? lastWakeTapId === id
         : lastWakeTapAt > 0;
       if (matchedTap && now - lastWakeTapAt <= wakeDoubleMs) {
-        triggerWake(`${label} (double-press)`);
-        return;
+        return triggerWake(`${label} (double-press)`);
       }
       lastWakeTapId = id;
       lastWakeTapAt = now;
@@ -141,6 +163,7 @@ function createAirMouseInput({
       }, wakeLongMs);
       if (wakeLongTimer.unref) wakeLongTimer.unref();
     }
+    return false;
   }
 
   function handleWakeUp(sig) {
@@ -397,7 +420,10 @@ function createAirMouseInput({
       if (getCaptureKeyMode()) return;
       if (msg.fromAirMouse !== false) {
         const cLabel = msg.name || `HID 0x${Number(msg.usage).toString(16).toUpperCase()}`;
-        handleWakeDown({ kind: 'consumer', code: Number(msg.usage) }, cLabel);
+        if (handleWakeDown({ kind: 'consumer', code: Number(msg.usage) }, cLabel)) {
+          clearFsDouble();
+          return;
+        }
       }
       if (Number(getConfig().airmouse.fullscreenConsumerUsage) > 0 && Number(msg.usage) === Number(getConfig().airmouse.fullscreenConsumerUsage)) {
         handleFullscreenButtonPress();
@@ -438,8 +464,12 @@ function createAirMouseInput({
         vidPid: msg.vidPid,
       });
       if (getCaptureKeyMode()) return;
-      if (!isRepeat && (msg.fromAirMouse || vk === 174 || vk === 175)) {
-        handleWakeDown({ kind: 'key', code: vk }, label);
+      const woke = (!isRepeat && (msg.fromAirMouse || vk === 174 || vk === 175))
+        ? handleWakeDown({ kind: 'key', code: vk }, label)
+        : false;
+      if (woke) {
+        clearFsDouble();
+        return;
       }
 
       if (vk === 175) {
@@ -450,7 +480,7 @@ function createAirMouseInput({
         emitZoomDebounced('zoom-out');
         return;
       }
-      if (vk === Number(getConfig().airmouse.fullscreenVKey) || vk === 122) {
+      if (matchesFullscreenKey(vk)) {
         handleFullscreenButtonPress();
         return;
       }
