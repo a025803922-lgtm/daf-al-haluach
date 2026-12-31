@@ -7,7 +7,7 @@ const fsService = require('./fs-service');
 const { convertWordToPdf, detectEngines } = require('./doc-converter');
 const { SAMPLE_DIR } = require('./paths');
 
-function registerFileIPC({ getConfig, getAnnotations, saveAnnotations }) {
+function registerFileIPC({ getConfig, getAnnotations, saveAnnotations, pushWhiteboardEvent }) {
   ipcMain.handle('fs:getHomeData', async () => {
     const [drives, quickFolders] = await Promise.all([
       fsService.getDrives(),
@@ -70,6 +70,7 @@ function registerFileIPC({ getConfig, getAnnotations, saveAnnotations }) {
     const cacheDir = path.join(app.getPath('userData'), 'converted-pdfs');
     try {
       await fs.promises.rm(cacheDir, { recursive: true, force: true });
+      if (pushWhiteboardEvent) pushWhiteboardEvent('whiteboard:word-cache-cleared');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };

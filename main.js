@@ -596,6 +596,7 @@ function registerIPC() {
     getConfig: () => config,
     getAnnotations: () => annotationsMap,
     saveAnnotations,
+    pushWhiteboardEvent,
   });
   registerUpdaterIPC({
     getConfig: () => config,

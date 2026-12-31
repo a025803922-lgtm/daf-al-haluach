@@ -200,6 +200,59 @@ if ($ok) { exit 0 } else { exit 1 }
   });
 }
 
+const LO_BROKEN_BORDERS = [
+  'dashDotStroked',
+  'thinThickSmallGap', 'thickThinSmallGap',
+  'thinThickMediumGap', 'thickThinMediumGap',
+  'thinThickLargeGap', 'thickThinLargeGap',
+  'thinThickThinSmallGap', 'thinThickThinMediumGap', 'thinThickThinLargeGap',
+  'threeDEmboss', 'threeDEngrave',
+];
+const LO_BORDER_TAG_RE = new RegExp(
+  `(<w:(?:top|bottom|left|right|insideH|insideV|start|end|between)\\b[^>]*?)w:val="(?:${LO_BROKEN_BORDERS.join('|')})"([^>]*>)`,
+  'g'
+);
+const LO_BORDER_SZ_RE = /w:sz="(\d+)"/g;
+
+function normalizeDocxBordersXml(xml) {
+  if (!xml || typeof xml !== 'string') return xml;
+  return xml.replace(LO_BORDER_TAG_RE, (_m, pre, post) => {
+    const combined = `${pre}w:val="single"${post}`;
+    return combined.replace(LO_BORDER_SZ_RE, (_sm, n) => `w:sz="${Math.min(Number(n), 16)}"`);
+  });
+}
+
+function prepareDocxForLibreOffice(srcPath, dstPath) {
+  if (IS_WIN) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve, reject) => {
+    const py = [
+      'import re, sys, zipfile',
+      'src, dst = sys.argv[1], sys.argv[2]',
+      `pat = re.compile(r'(<w:(?:top|bottom|left|right|insideH|insideV|start|end|between)\\b[^>]*?)w:val="(?:${LO_BROKEN_BORDERS.join('|')})"([^>]*>)')`,
+      `sz_pat = re.compile(r'w:sz="(\\d+)"')`,
+      'fix = lambda m: sz_pat.sub(lambda sm: f\'w:sz="{min(int(sm.group(1)), 16)}"\', m.group(1) + \'w:val="single"\' + m.group(2))',
+      'changed = 0',
+      'with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:',
+      '    for item in zin.infolist():',
+      '        data = zin.read(item.filename)',
+      '        if item.filename.startswith("word/") and item.filename.endswith(".xml"):',
+      '            text = data.decode("utf-8", errors="ignore")',
+      '            new_text, n = pat.subn(fix, text)',
+      '            if n:',
+      '                changed += n',
+      '                data = new_text.encode("utf-8")',
+      '        zout.writestr(item, data)',
+      'sys.stdout.write(str(changed))',
+    ].join('\n');
+    execFile('python3', ['-c', py, srcPath, dstPath], { timeout: 20000 }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(Number(String(stdout || '').trim()) > 0);
+    });
+  });
+}
+
 function convertWithLibreOffice(sofficePath, srcPath, outDir, expectedPdf, profileDir) {
   return new Promise((resolve, reject) => {
     const args = [];
@@ -327,7 +380,7 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
   const ext = path.extname(filePath).toLowerCase();
   const hash = crypto
     .createHash('sha1')
-    .update(`${filePath}|${st.mtimeMs}|${st.size}|${preferredEngine || 'auto'}`)
+    .update(`${filePath}|${st.mtimeMs}|${st.size}|${preferredEngine || 'auto'}|v2`)
     .digest('hex');
 
   await fsp.mkdir(cacheDir, { recursive: true });
@@ -359,7 +412,8 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
     // Use ASCII temp filename with detected true extension so Word/LibreOffice never reject misnamed files
     const srcTemp = path.join(cacheDir, `src_${hash}${detected.ext}`);
     const outTemp = path.join(cacheDir, `out_${hash}.pdf`);
-    const loExpected = path.join(cacheDir, `src_${hash}.pdf`);
+    let loInput = null;
+    let loExpected = path.join(cacheDir, `src_${hash}.pdf`);
     const loProfileDir = path.join(cacheDir, `lo_prof_${hash}`);
 
     try {
@@ -378,8 +432,23 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
             continue;
           }
           try {
+            let convertSrc = srcTemp;
+            if (!IS_WIN && detected.format === 'zip' && detected.ext === '.docx') {
+              const preparedPath = path.join(cacheDir, `lo_${hash}.docx`);
+              try {
+                await prepareDocxForLibreOffice(srcTemp, preparedPath);
+                loInput = preparedPath;
+                convertSrc = preparedPath;
+                loExpected = path.join(cacheDir, `lo_${hash}.pdf`);
+              } catch {
+                try { if (fs.existsSync(preparedPath)) await fsp.unlink(preparedPath); } catch {}
+                loInput = null;
+                convertSrc = srcTemp;
+                loExpected = path.join(cacheDir, `src_${hash}.pdf`);
+              }
+            }
             await fsp.mkdir(loProfileDir, { recursive: true });
-            engine = await convertWithLibreOffice(soffice, srcTemp, cacheDir, loExpected, loProfileDir);
+            engine = await convertWithLibreOffice(soffice, convertSrc, cacheDir, loExpected, loProfileDir);
             await fsp.rename(loExpected, outTemp);
           } catch (err) {
             errors.push(err.message);
@@ -431,6 +500,7 @@ async function convertWordToPdf(filePath, cacheDir, printHtmlToPdfFn, preferredE
       return { pdfPath: finalPdfPath, cached: false, engine };
     } finally {
       try { await fsp.unlink(srcTemp); } catch {}
+      try { if (loInput && fs.existsSync(loInput)) await fsp.unlink(loInput); } catch {}
       try { if (fs.existsSync(outTemp)) await fsp.unlink(outTemp); } catch {}
       try { if (fs.existsSync(loExpected)) await fsp.unlink(loExpected); } catch {}
       try { if (fs.existsSync(loProfileDir)) await fsp.rm(loProfileDir, { recursive: true, force: true }); } catch {}
@@ -449,6 +519,7 @@ module.exports = {
   WORD_EXTS,
   isWordFile,
   detectRealFormat,
+  normalizeDocxBordersXml,
   findLibreOffice,
   detectEngines,
   getEngineOrder,

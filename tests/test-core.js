@@ -22,7 +22,7 @@ const {
   getParentPath,
   listDirectory,
 } = require('../fs-service');
-const { isWordFile, detectRealFormat, getEngineOrder, convertWordToPdf } = require('../doc-converter');
+const { isWordFile, detectRealFormat, normalizeDocxBordersXml, getEngineOrder, convertWordToPdf } = require('../doc-converter');
 const { parseRepoSpec, buildGitHubUrls, isUpdateAvailable, applyExtractedUpdate } = require('../updater');
 
 async function run() {
@@ -109,6 +109,11 @@ async function run() {
   assert.deepStrictEqual(detectRealFormat(Buffer.from('{\\rtf1\\ansi test'), '.docx'), { format: 'rtf', ext: '.rtf' });
   assert.deepStrictEqual(detectRealFormat(Buffer.from('  <html><body>hi</body></html>'), '.docx'), { format: 'html', ext: '.html' });
   assert.deepStrictEqual(detectRealFormat(Buffer.from('%PDF-1.7 test'), '.docx'), { format: 'pdf', ext: '.pdf' });
+
+  // LibreOffice border normalization for Word compound/3D borders
+  const borderIn = '<w:tblBorders><w:top w:val="thinThickSmallGap" w:sz="24" w:space="0" w:color="auto"/><w:left w:val="thickThinSmallGap" w:sz="24" w:space="0" w:color="auto"/><w:bottom w:val="dashDotStroked" w:sz="24" w:space="0" w:color="auto"/><w:right w:val="threeDEmboss" w:sz="24" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="nil"/></w:tblBorders>';
+  const borderOut = normalizeDocxBordersXml(borderIn);
+  assert.strictEqual(borderOut, '<w:tblBorders><w:top w:val="single" w:sz="16" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="16" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="16" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="16" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="nil"/></w:tblBorders>');
 
   // Direct Node.js updater applyExtractedUpdate test
   {

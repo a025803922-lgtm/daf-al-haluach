@@ -263,7 +263,7 @@ async function validatePath(targetPath) {
   try {
     const st = await fsp.stat(clean);
     if (!st.isDirectory()) {
-      return { ok: false, error: 'That path is a file, not a folder.' };
+      return { ok: false, isFile: true, error: 'That path is a file, not a folder.' };
     }
     await fsp.readdir(clean);
     return { ok: true, path: clean };

@@ -58,6 +58,7 @@ const EVENTS = {
   onWhiteboardConfig: 'whiteboard:config-updated',
   onWhiteboardProjectorStatus: 'whiteboard:projector-status',
   onWhiteboardFreezeState: 'whiteboard:freeze-state',
+  onWordCacheCleared: 'whiteboard:word-cache-cleared',
   onPreviewFrame: 'control:preview-frame',
   onFreezeState: 'control:freeze-state',
   onProjectorStatus: 'control:projector-status',

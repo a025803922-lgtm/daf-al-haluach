@@ -305,6 +305,12 @@ function saveActiveTabState() {
   }
 }
 
+function isWordTab(tab) {
+  if (!tab) return false;
+  if (['DOCX', 'DOC', 'RTF', 'ODT'].includes(String(tab.badge || '').toUpperCase())) return true;
+  return /\.(docx|doc|rtf|odt)$/i.test(String(tab.filePath || ''));
+}
+
 async function activateTab(tabId) {
   const tab = openTabs.find((x) => x.id === tabId);
   if (!tab) return;
@@ -318,6 +324,11 @@ async function activateTab(tabId) {
     switchMode('pdf');
     setLoading(true, `${tab.fileName}...`);
     try {
+      if (isWordTab(tab) && (tab.needsWordReload || !tab.bytes) && api.openWordAsPdf) {
+        const conv = await api.openWordAsPdf(tab.filePath);
+        tab.bytes = conv.bytes;
+        tab.needsWordReload = false;
+      }
       let viewState = tab.viewState ? { ...tab.viewState } : null;
       if ((!viewState || !Array.isArray(viewState.highlights) || viewState.highlights.length === 0) && api.getAnnotations) {
         const saved = await api.getAnnotations(tab.filePath);
@@ -1623,6 +1634,19 @@ if (api.onWhiteboardFreezeState) {
   });
 }
 
+if (api.onWordCacheCleared) {
+  api.onWordCacheCleared(() => {
+    for (const tab of openTabs) {
+      if (isWordTab(tab)) tab.needsWordReload = true;
+    }
+    const active = openTabs.find((x) => x.id === activeTabId);
+    if (active && isWordTab(active) && mode === 'pdf') {
+      saveActiveTabState();
+      activateTab(active.id);
+    }
+  });
+}
+
 // Smoke test hook
 window.__wbTest = {
   openFolder: (p) => openFolder(p, true),
@@ -1667,7 +1691,7 @@ async function restoreLastSession() {
       if (!st || !st.filePath) continue;
       try {
         const chk = await api.validatePath(st.filePath);
-        if (!chk || !chk.ok) continue;
+        if (!chk || !chk.isFile) continue;
         await openFile(st.filePath);
         const tab = openTabs.find((x) => x.filePath.toLowerCase() === st.filePath.toLowerCase());
         if (tab && st.viewState) {
